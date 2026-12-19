@@ -1,0 +1,131 @@
+#game,#view,#hud,#overlay,#damage,#scope{position:fixed;inset:0;width:100%;height:100%;outline:none;touch-action:none;overflow:hidden}
+#game{background:#131619}
+#hud{pointer-events:none;text-shadow:0 1px 5px #000b;--edge:clamp(16px,2.4vw,42px)}
+#view{display:block}
+#scope{background:radial-gradient(circle closest-side,transparent 78%,#0008 89%,#0a0b0b 90%)}
+#damage{opacity:0;background:radial-gradient(ellipse,#ff200000 18%,#cc0b1244 58%,#c41616ee 92%)}
+#radar,.topscore,#mission,#feed,#life,#ammo,#hints,#activity,#frag,#outcome,#spectate,#scoreboard,#mouseTip{position:absolute}
+#radar{left:var(--edge);top:var(--edge);width:clamp(140px,13vw,236px);font-size:14px;letter-spacing:.08em;text-align:center}
+#minimap{width:100%;display:block;background:#0a1119ad;border:1px solid #ffffff69;backdrop-filter:blur(4px)}
+#location{padding:6px 0;background:#0a0f12d9;border-bottom:2px solid #ffbb37b0}
+.topscore,#mission,#hints,#activity,#frag,#outcome,#spectate,#scoreboard,#mouseTip{left:50%;transform:translateX(-50%);text-align:center}
+.topscore{top:16px;display:flex;align-items:start;letter-spacing:.06em;font-size:14px}
+.topscore b{font:700 32px/1 Raj}
+.clock{background:#0c1117e8;display:grid;justify-content:center;padding:6px 20px;gap:2px;min-width:125px;color:white;border-bottom:2px solid #909aa599}
+.clock small{font-size:11px;color:#c2c7cd;letter-spacing:.15em}
+.danger,#life.critical strong{color:#ff6555}
+#red,#blue{min-width:138px;display:flex;gap:18px;align-items:center;padding:7px 18px;justify-content:end}
+#red{border-top:3px solid #ff7269;background:linear-gradient(90deg,#601d1aac,#9c3029ee)}
+#blue{border-top:3px solid #67baff;background:linear-gradient(90deg,#145986ee,#0e385fac);flex-direction:row-reverse}
+#mission,#mouseTip,#frag,#spectate{letter-spacing:.08em;font-size:14px;padding:6px 24px;white-space:nowrap;background:linear-gradient(90deg,transparent,#0b0e12b3 18%,#0b0e12b3 82%,transparent)}
+#mission{top:84px}
+#mouseTip{bottom:15%;background:#0e131ae6;border-bottom:2px solid var(--gold)}
+#feed{right:var(--edge);top:var(--edge);display:grid;gap:5px;justify-items:end}
+#feed div{display:flex;align-items:center;gap:10px;letter-spacing:.03em;background:#0b121ac9;padding:5px 12px;font-size:16px}
+#feed .weapon{width:57px;transform:scaleX(-1)}
+#feed svg:not(.weapon){width:1em}
+#life,#ammo{bottom:var(--edge);display:grid;gap:3px;min-width:190px;text-shadow:0 2px 6px #000b;padding:12px 20px;background:linear-gradient(90deg,#080e14bc,transparent)}
+#life{left:var(--edge);border-left:3px solid #ffffffff}
+#team,#gun{font-size:16px;letter-spacing:.07em}
+#gun{display:flex;align-items:center;gap:12px;justify-content:end}
+#gun .weapon{width:86px}
+#life strong,#ammo strong{font:700 48px/1 Raj;display:flex;align-items:center;gap:12px}
+#life strong svg{height:26px;width:26px}
+.bar,#activity div{height:5px;background:#ffffff52;overflow:hidden}
+.bar b,#activity span{display:block;background:currentColor;height:100%}
+.critical .bar b{background:#f64d42}
+#ammo{right:var(--edge);text-align:right;background:linear-gradient(270deg,#080e14bc,transparent);border-right:3px solid var(--gold)}
+#ammo strong{justify-content:end;align-items:baseline}
+#ammo em,#reserve{font-size:26px;color:#ddd;font-style:normal}
+#hints{bottom:var(--edge);font-size:13px}
+#hints kbd{margin-right:3px}
+#spectate{bottom:12%;font-size:17px;color:#7fffe0}
+#activity{top:63%;font-size:15px;color:var(--gold);min-width:174px;padding:8px 16px;background:#0c141be0}
+#activity div{height:3px;margin-top:6px}
+#frag{bottom:21%;font:900 22px var(--strong);color:#ffd675}
+#outcome{top:24%;width:min(550px,90vw);background:linear-gradient(90deg,transparent,#0a0e12c4 28%,#0a0e12c4 72%,transparent);padding:15px 0;letter-spacing:.1em}
+#outcome b{font:900 clamp(24px,2.3vw,36px) var(--strong);display:block;color:var(--gold);margin-bottom:5px}
+#outcome span{font-size:14px}
+#scoreboard{top:50%;transform:translate(-50%,-50%);width:min(850px,92%);padding:22px;background:#0d141ae8;border-top:3px solid var(--gold);backdrop-filter:blur(10px)}
+.roomline{display:flex;justify-content:space-between;color:var(--gold);margin-bottom:18px;letter-spacing:.05em}
+.squads{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.row{display:grid;grid-template-columns:1fr 13% 13% 13%;gap:4px;font-size:17px;padding:7px 5px;border-bottom:1px solid #ffffff24}
+.row span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.row span:first-child{text-align:left}
+.row small{margin-right:7px;background:#ffffff24;color:#b4c4cd;font-size:12px;padding:1px 4px}
+.row.label{color:var(--sidecolor);font-size:14px;border-color:var(--sidecolor)}
+.row.me{background:#ffbf3726;color:#ffca55}
+.row.dead{opacity:.5}
+@media(pointer:coarse),(max-width:830px),(max-height:525px){
+  #hud{--edge:10px}
+  #hints{display:none}
+  #radar{width:min(92px,24vw);left:8px;top:8px;font-size:10px;letter-spacing:0}
+  #location{padding:2px 0}
+  .topscore{top:6px;font-size:10px}
+  .topscore b{font-size:20px}
+  .clock{padding:4px 8px;min-width:70px}
+  .clock small{display:none}
+  #red,#blue{padding:3px 7px;min-width:70px;gap:6px}
+  #mission{top:40px;font-size:11px;padding:4px 16px}
+  #feed{top:60px;gap:3px}
+  #feed div{font-size:11px;padding:2px 6px;gap:4px}
+  #feed .weapon{width:28px}
+  #life,#ammo{min-width:110px;padding:1px 6px;gap:2px;bottom:6px}
+  #team,#gun{font-size:11px;line-height:12px}
+  #gun .weapon{width:42px}
+  #life strong,#ammo strong{font-size:23px;gap:6px}
+  #ammo em,#reserve{font-size:15px}
+  #life strong svg{width:14px;height:14px}
+  .bar{height:3px}
+  #outcome{padding:5px;top:21%}
+  #outcome b{font-size:18px}
+  #outcome span{font-size:11px}
+  #activity,#spectate,#frag{font-size:12px}
+  #scoreboard{padding:9px}
+  .roomline{font-size:12px;letter-spacing:0;margin:0 0 7px}
+  .squads{gap:8px}
+  .row,.row.label{font-size:12px;padding:3px}
+}
+@media(max-width:480px){
+  .topscore{gap:0}
+  #red,#blue{min-width:42px}
+  .topscore span{display:none}
+  #mission{font-size:10px}
+  #feed{top:120px}
+  .row.label span:not(:first-child){font-size:9px;white-space:normal}
+  .row small{font-size:9px;padding:0 2px;margin-right:3px}
+  .roomline{font-size:10px}
+}
+#blind{position:absolute;inset:0;opacity:0;background:#fffcf5;transition:opacity .055s linear;pointer-events:none}
+#ammo.tool em,#ammo.tool #reserve{display:none}
+#ammo.tool strong{font-size:22px;line-height:2.18}
+#belt{position:absolute;display:flex;align-items:flex-end;bottom:var(--edge);left:50%;transform:translateX(-50%);gap:4px}
+#belt button{position:relative;display:grid;place-items:center;gap:1px;width:clamp(48px,4.6vw,78px);padding:10px 3px 4px;background:#0b111b9c;border:1px solid #ffffff42;border-bottom:2px solid #ffffff66;color:#fff}
+#belt b{position:absolute;top:2px;left:5px;font:700 12px Raj}
+#belt span{font-size:11px;white-space:nowrap}
+#belt .weapon{width:92%;height:23px;color:inherit}
+#belt button.selected{color:var(--gold);border-color:var(--gold);background:#2b1c0acf}
+#belt button:disabled{opacity:.45;color:#b0b7bf}
+#belt [data-weapon=flash] .weapon,#belt [data-weapon=frag] .weapon{transform:scale(1.35)}
+#hints{bottom:calc(var(--edge) + 68px);opacity:.84}
+@media(pointer:coarse),(max-width:830px),(max-height:525px){
+  #ammo.tool strong{font-size:13px;line-height:1.7}
+  #belt{gap:2px;bottom:4px}
+  #belt button{width:clamp(32px,6.8vw,58px);height:41px;padding:3px 0;gap:0}
+  #belt b{display:none}
+  #belt span{font-size:10px}
+  #belt .weapon{height:19px;width:86%}
+}
+@media(pointer:coarse){
+  #hud{z-index:3}
+  #belt{z-index:3;pointer-events:auto;touch-action:none}
+  #blind{z-index:4}
+  #scoreboard{z-index:5}
+}
+@media(max-width:570px){
+  #belt{bottom:max(8px,env(safe-area-inset-bottom))}
+  #belt button{width:clamp(38px,12vw,56px)}
+  #life,#ammo{bottom:calc(53px + env(safe-area-inset-bottom))}
+  #game #touchpad{--base:calc(100px + env(safe-area-inset-bottom))}
+  #spectate{bottom:18%}
+}

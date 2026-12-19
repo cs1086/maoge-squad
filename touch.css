@@ -1,0 +1,136 @@
+#touchpad {
+  --button: clamp(40px, 11.6vmin, 59px);
+  --right: max(12px, env(safe-area-inset-right));
+  --base: calc(52px + env(safe-area-inset-bottom));
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: auto;
+  overflow: hidden;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#touchpad button, .move-base {
+  width: var(--button);
+  height: var(--button);
+  border: 1px solid #ffffff70;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(160deg, #27333d85, #0b0f14a1);
+  box-shadow: 0 2px 8px #0002, inset 0 0 1px #000d;
+  touch-action: none;
+}
+#touchpad button > *, .move-base > * { pointer-events: none }
+#touchpad button svg {
+  width: 51%;
+  height: 51%;
+  filter: drop-shadow(0 1px 1px #0008);
+}
+#touchpad button.held, #touchpad button[aria-pressed=true] {
+  background: #ffbc37e0;
+  border-color: #ffdf93;
+  color: #161614;
+  box-shadow: 0 0 14px #f8a72b57;
+}
+#touchpad button:is(.held,[aria-pressed=true]) svg { filter: none }
+.touch-menu {
+  position: absolute;
+  display: flex;
+  gap: 8px;
+  top: max(9px, env(safe-area-inset-top));
+  right: var(--right);
+}
+#touchpad .touch-menu button {
+  --button: clamp(36px, 9.5vmin, 44px);
+  border-radius: 5px;
+  background-color: #0a101353;
+}
+.touch-actions {
+  position: absolute;
+  right: var(--right);
+  bottom: var(--base);
+}
+.touch-actions button {
+  position: absolute;
+  transform: translate(50%, 50%);
+  right: calc(var(--x) * var(--button));
+  bottom: calc(var(--y) * var(--button));
+}
+#touchpad [data-control=fire] {
+  --x: 1.9;
+  --y: 1.95;
+  width: calc(1.55 * var(--button));
+  height: calc(1.55 * var(--button));
+  border: 2px solid var(--gold);
+  color: var(--gold);
+  background: radial-gradient(circle, #1c1814ab 41%, #62492580 100%);
+  outline: 1px solid #ffbc3777;
+  outline-offset: 3px;
+}
+#touchpad [data-control=fire].held { background: var(--gold); color: #151618 }
+#touchpad [data-control=aim] { --x: 2.55; --y: 3.33 }
+#touchpad [data-control=jump] { --x: 0.55; --y: 2.64 }
+#touchpad [data-control=crouch] { --x: 0.55; --y: 1.36 }
+#touchpad [data-control=reload] { --x: 2.75; --y: 0.60 }
+#touchpad [data-control=slot] { --x: 1.39; --y: 0.52 }
+#touchpad [data-control=use] {
+  --x: 3.42;
+  --y: 1.93;
+  flex-direction: column;
+  gap: 1px;
+  font-size: clamp(9px, 2.5vmin, 12px);
+  line-height: 1.1;
+  letter-spacing: .07em;
+  color: #ffe4a7;
+  border-color: #ffd07caa;
+}
+#touchpad [data-control=use].held { color: #161614 }
+#touchpad [data-control=use] svg { width: 43%; height: 43% }
+.move-base {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: calc(var(--button) * 2.65);
+  height: calc(var(--button) * 2.65);
+  bottom: calc(var(--base) + var(--button) * 0.35);
+  left: calc(max(env(safe-area-inset-left), 4vw) + 4px);
+  border-color: #ffffff68;
+  background: radial-gradient(circle, #08101623 41%, #101a2480);
+}
+.move-base::before {
+  content: '';
+  position: absolute;
+  inset: 13%;
+  border: 1px dashed #ffffff4d;
+  border-radius: 50%;
+}
+.move-base i {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 26%;
+  height: 26%;
+  top: -10%;
+  color: #fafafa;
+  background: #0a0e14ab;
+  border-radius: 50%;
+  transform: rotate(-90deg);
+}
+.move-base i svg { width: 66%; height: 66% }
+.move-base span {
+  width: 42%;
+  height: 42%;
+  border-radius: 50%;
+  border: 1px solid #ffffffba;
+  background: linear-gradient(145deg, #ffffff53, #fafafb24), #303d48ad;
+  box-shadow: 0 2px 8px #03050955;
+}
+.move-base.held span { border-color: var(--gold); background: #ffc54dad }
+.move-base.sprint i { color: #251b09; background: var(--gold) }
+#game:has(#scoreboard:not([hidden])) :is(.move-base,.touch-actions) { opacity: .12 }
+@media (max-height: 335px) {
+  #touchpad { --button: 37px; --base: max(47px, calc(28px + env(safe-area-inset-bottom))) }
+}
