@@ -21,7 +21,8 @@ function slide(g, map, dt, axis, velocity, other, size, depth, extent) {
   const target = g[axis] + delta
   let next = Math.min(bound, Math.max(-bound, target))
   for (const box of map.boxes) {
-    if (g.y >= box.h + RADIUS) continue
+    const base = box.y ?? 0
+    if (g.y >= base + box.h + RADIUS || g.y <= base - RADIUS) continue
     const half = box[size] / 2 + RADIUS
     if (Math.abs(next - box[axis]) >= half ||
         Math.abs(g[other] - box[other]) >= box[depth] / 2 + RADIUS - 1e-7) continue
@@ -40,15 +41,23 @@ export function advance(g, map, dt) {
   for (let i = 0; i < steps; i++) {
     slide(g, map, step, 'x', 'vx', 'z', 'w', 'd', map.width)
     slide(g, map, step, 'z', 'vz', 'x', 'd', 'w', map.depth)
-    let floor = RADIUS
+    // Boxes below the grenade are floors. In multi-level maps a box whose
+    // base is above it, such as a crypt ceiling, deflects it downwards.
+    let floor = (map.bottom ?? 0) + RADIUS, ceiling = Infinity
     for (const b of map.boxes) {
       if (Math.abs(g.x - b.x) < b.w / 2 + RADIUS - 1e-7 &&
           Math.abs(g.z - b.z) < b.d / 2 + RADIUS - 1e-7) {
-        floor = Math.max(floor, b.h + RADIUS)
+        const base = b.y ?? 0
+        if (g.y >= base) floor = Math.max(floor, base + b.h + RADIUS)
+        else ceiling = Math.min(ceiling, base - RADIUS)
       }
     }
     g.vy -= GRAVITY * step
     g.y += g.vy * step
+    if (g.y > ceiling) {
+      g.y = ceiling
+      if (g.vy > 0) g.vy *= -0.3
+    }
     if (g.y <= floor) {
       g.y = floor
       const bounce = g.vy < -1.4

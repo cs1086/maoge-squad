@@ -9,7 +9,7 @@ export function builder(group) {
   const point = new T.Vector3(), n = new T.Vector3(), tint = new T.Color()
   const q = new T.Quaternion(), up = new T.Vector3(0, 1, 0)
   const cylinders = new Map()
-  let basis = new T.Matrix4()
+  let basis = new T.Matrix4(), level = 0
   function frame(x, y, z, yaw, fn, tilt = 0) {
     const parent = basis
     const m = new T.Matrix4().makeRotationFromEuler(new T.Euler(tilt, yaw, 0, 'YXZ'))
@@ -36,8 +36,9 @@ export function builder(group) {
       n.fromBufferAttribute(a.normal,i).applyNormalMatrix(normalMatrix)
       data.position.push(point.x,point.y,point.z)
       data.normal.push(n.x,n.y,n.z)
-      // Contact darkening on the bottom edge of objects.
-      const shade = !uv && point.y < 1.4 ? 0.52 + Math.max(point.y,0) * 0.34 : 1
+      // Contact darkening on the bottom edge of objects, above the current floor level.
+      const rise = point.y - level
+      const shade = !uv && rise < 1.4 ? 0.52 + Math.max(rise,0) * 0.34 : 1
       data.color.push(tint.r*shade,tint.g*shade,tint.b*shade)
       if (scale) {
         const u = Math.abs(n.x) > 0.5 ? -point.z * Math.sign(n.x) : point.x
@@ -77,7 +78,9 @@ export function builder(group) {
     }
     batches.clear()
   }
-  return { frame, box, put, pipe, quad, finish }
+  // Multi-level maps set the floor height that contact shading is measured from.
+  const setLevel = y => { level = y }
+  return { frame, box, put, pipe, quad, finish, setLevel }
 }
 
 export function canvas2d(w,h) {

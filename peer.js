@@ -1,6 +1,7 @@
 // Static hosting has no WebSocket server. Run the same match locally, and
 // only contact PeerJS for invitation rooms. The host owns every player's state.
 import {Match, STEP, MAX_PLAYERS} from './server/match.js'
+import {ZombieMatch, zombieRoles} from './server/zombie.js'
 import {maps} from './maps.js'
 import {WEAPONS, throwable} from './shared.js'
 
@@ -13,6 +14,18 @@ const validId = id => typeof id === 'string' && /^\d{1,10}$/.test(id)
 const validPosition = p => p && [p.x,p.z].every(x => Number.isFinite(x) && Math.abs(x) < 1024)
 const validSpatial = p => validPosition(p) && Number.isFinite(p.y) && Math.abs(p.y) < 1024
 const validWeapon = w => typeof w === 'string' && Object.hasOwn(WEAPONS,w)
+const oneOf = (value, list) => list.includes(value)
+// Zombie rooms add the undead: twelve raiders, the king and his burial corpses.
+function validZombie(m) {
+  const z = m.zombie
+  if (!z || typeof z !== 'object') return false
+  if (!oneOf(z.stage,['explore','rising','escape','board']) || !oneOf(z.heli,['away','inbound','landed','leaving'])) return false
+  if (!Number.isFinite(z.elapsed) || !(z.awakener === null || validId(z.awakener))) return false
+  const t = z.treasure
+  if (!validSpatial(t) || !(t.carrier === null || validId(t.carrier)) || typeof t.home !== 'boolean') return false
+  return m.players.every(p => oneOf(p.role,zombieRoles) && oneOf(p.kind,['raider','king','ghoul'])
+    && [p.speed,p.turn,p.down,p.bites,p.downs,p.escapes].every(Number.isFinite))
+}
 
 function unpack(data, limit) {
   if (typeof data !== 'string' || data.length > limit) return null
@@ -26,7 +39,8 @@ function validFrame(m) {
   if (m?.type === 'shot') return validId(m.id) && validWeapon(m.weapon) && validSpatial(m)
     && (m.hit === null || validId(m.hit))
   if (m?.type === 'throw' || m?.type === 'blast') return validId(m.id) && throwable(m.weapon) && validSpatial(m)
-  if (m?.type !== 'state' || !Array.isArray(m.players) || m.players.length > MAX_PLAYERS) return false
+  if (m?.type !== 'state' || !Array.isArray(m.players) || m.players.length > MAX_PLAYERS + 8) return false
+  if (m.zombie !== undefined && !validZombie(m)) return false
   if (!['waiting','warmup','live','end','match'].includes(m.phase)) return false
   if (m.grenades && (!Array.isArray(m.grenades) || m.grenades.length > MAX_PLAYERS*2 ||
     !m.grenades.every(g => validSpatial(g) && validId(g.owner) && throwable(g.weapon) &&
@@ -42,7 +56,8 @@ function validFrame(m) {
 
 function startMatch(join, code, deliver) {
   const practice = join.mode === 'quick'
-  const match = new Match(join.map, practice || join.bots !== false)
+  const Mode = maps[join.map].zombie ? ZombieMatch : Match
+  const match = new Mode(join.map, practice || join.bots !== false)
   const host = match.addHuman(join.name, join.weapon, join.side)
   const guests = new Set()
   function welcome(player) {
@@ -77,7 +92,7 @@ function startMatch(join, code, deliver) {
       if (msg.type !== 'join' || msg.mode !== 'join' || msg.code !== code) return disconnect()
       player = match.addHuman(msg.name,msg.weapon)
       if (!player) {
-        conn.send(JSON.stringify({type:'error',message:'房間已滿，最多 18 人'}))
+        conn.send(JSON.stringify({type:'error',message:'房間已滿，最多 '+match.capacity+' 人'}))
         return
       }
       clearTimeout(deadline)
@@ -171,7 +186,7 @@ export function pageSocket() {
       channel.on('data',data => {
         const msg = unpack(data,16384)
         if (!welcomed) {
-          if (msg?.type === 'error') return fail('房間已滿，最多 18 人')
+          if (msg?.type === 'error') return fail('房間已滿，無法加入')
           if (msg?.type !== 'welcome' || msg.code !== code || !validId(msg.id) || typeof msg.map !== 'string'
               || !Object.hasOwn(maps,msg.map) || msg.mode !== 'create') return fail(noRoom)
           welcomed = true

@@ -8,6 +8,7 @@ export function distance(a, b) {
 // A near-zero component is treated as parallel to that pair of planes.
 function boxDistance(x, y, z, dx, dy, dz, b, pad) {
   const w = b.w / 2 + pad, d = b.d / 2 + pad
+  const base = b.y ?? 0, top = base + b.h
   const rx = b.x - x, rz = b.z - z
   let near = 0, far = Infinity
   if (Math.abs(dx) < 1e-9) {
@@ -27,9 +28,9 @@ function boxDistance(x, y, z, dx, dy, dz, b, pad) {
     if (near > far) return Infinity
   }
   if (Math.abs(dy) < 1e-9) {
-    if (y > b.h || y < 0) return Infinity
+    if (y > top || y < base) return Infinity
   } else {
-    const a = -y / dy, c = (b.h - y) / dy
+    const a = (base - y) / dy, c = (top - y) / dy
     near = Math.max(near, Math.min(a, c))
     far = Math.min(far, Math.max(a, c))
   }
@@ -70,7 +71,7 @@ export function trace(map, players, shooter, yaw, pitch) {
   const dx = -Math.sin(yaw) * Math.cos(pitch)
   const dy = Math.sin(pitch)
   const dz = -Math.cos(yaw) * Math.cos(pitch)
-  let range = dy < 0 ? Math.min(140, -y / dy) : 140
+  let range = dy < 0 ? Math.min(140, ((map.bottom ?? 0) - y) / dy) : 140
   // Limit impact effects to arena edges.
   if (dx) range = Math.min(range, (Math.sign(dx) * map.width / 2 - x) / dx)
   if (dz) range = Math.min(range, (Math.sign(dz) * map.depth / 2 - z) / dz)

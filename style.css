@@ -64,6 +64,11 @@ h1 text{font:900 112px var(--strong)}
 .maps [aria-pressed=true]:after{border:2px solid var(--gold)}
 .maps button[aria-pressed=true]{box-shadow:0 0 18px #ffb02122}
 .maps strong{font:900 clamp(16px,1.52vw,30px)/1.3 var(--strong);letter-spacing:.065em}
+.maps .wide{grid-column:1/-1;aspect-ratio:4.2;padding:0 0 2.6% 2.6%}
+.maps .wide:before{background:linear-gradient(90deg,#06090bf2 4%,#070b0f99 34%,#0d151900 70%)}
+.maps .wide[aria-pressed=true] .check{width:9%}
+.maps .wide small i{color:#e0453a}
+#headcount{display:contents}
 .maps small{font-size:clamp(12px,.93vw,16px);gap:.36em;color:#e5e6e7;letter-spacing:.06em}
 .maps small i{font-size:.9em}
 .check{display:none}

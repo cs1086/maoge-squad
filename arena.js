@@ -4,6 +4,9 @@ import {createViewModel,createSoldier} from './models.js'
 import {eyeHeight} from './shared.js'
 import {cue,gunshot} from './audio.js'
 import {$,isGun} from './ui.js'
+import {maps} from './maps.js'
+import {nightfall} from './nightfall.js'
+import {sounds} from './dread.js'
 
 const {damp,clamp}=T.MathUtils
 const vec=(...args)=>new T.Vector3(...args)
@@ -33,43 +36,52 @@ function createCase(isBomb) {
   return {root,light}
 }
 
-// One reusable batch for the sparks and one for the tracers of all participants.
+// One reusable batch for the sparks, one for blood and one for the tracers.
 function createEffects(scene) {
   const n=180
-  const sparks=new T.BufferGeometry(), lines=new T.BufferGeometry()
-  const points=new T.BufferAttribute(new Float32Array(n*3),3)
+  const lines=new T.BufferGeometry()
   const ends=new T.BufferAttribute(new Float32Array(n*6),3)
-  sparks.setAttribute('position',points)
   lines.setAttribute('position',ends)
-  const dots=new T.Points(sparks,new T.PointsMaterial({color:0xffcf69,size:.028,depthWrite:false}))
   const strokes=new T.LineSegments(lines,new T.LineBasicMaterial({color:0xffdb99,depthWrite:false,transparent:true,opacity:.5}))
-  dots.frustumCulled=strokes.frustumCulled=false
-  scene.add(dots,strokes)
-  let particles=[],traces=[]
+  strokes.frustumCulled=false
+  scene.add(strokes)
+  const kinds=[[0xffcf69,.028],[0x5e0805,.055]].map(([color,size])=>{
+    const geometry=new T.BufferGeometry(), points=new T.BufferAttribute(new Float32Array(n*3),3)
+    geometry.setAttribute('position',points)
+    const dots=new T.Points(geometry,new T.PointsMaterial({color,size,depthWrite:false}))
+    dots.frustumCulled=false
+    scene.add(dots)
+    return {geometry,points,list:[]}
+  })
+  let traces=[]
   const random=()=>Math.random()-.5
-  function impact(start,end,explode=false){
-    if(!explode)traces.push({start,end,life:.055})
-    const power=explode?15:3
-    for(let i=0;i<(explode?120:7);i++)particles.push({
+  function impact(start,end,explode=false,blood=false){
+    if(start&&!explode)traces.push({start,end,life:.055})
+    const power=explode?15:blood?2.4:3
+    const list=kinds[blood?1:0].list
+    for(let i=0;i<(explode?120:blood?16:7);i++)list.push({
       pos:end.clone(),dir:vec(random(),Math.random(),random()).multiplyScalar(power),
-      life:Math.random()*(explode?.85:.18)+.06
+      life:Math.random()*(explode?.85:blood?.4:.18)+.06
     })
   }
   function update(dt){
-    particles=particles.filter(p=>(p.life-=dt)>0).slice(-n)
-    particles.forEach(({pos,dir},i)=>{
-      pos.addScaledVector(dir,dt)
-      dir.y-=12*dt
-      points.setXYZ(i,pos.x,pos.y,pos.z)
-    })
-    sparks.setDrawRange(0,particles.length)
+    for(const kind of kinds){
+      kind.list=kind.list.filter(p=>(p.life-=dt)>0).slice(-n)
+      kind.list.forEach(({pos,dir},i)=>{
+        pos.addScaledVector(dir,dt)
+        dir.y-=12*dt
+        kind.points.setXYZ(i,pos.x,pos.y,pos.z)
+      })
+      kind.geometry.setDrawRange(0,kind.list.length)
+      kind.points.needsUpdate=true
+    }
     traces=traces.filter(t=>(t.life-=dt)>0).slice(-n)
     traces.forEach(({start,end},i)=>{
       ends.setXYZ(i*2,start.x,start.y,start.z)
       ends.setXYZ(i*2+1,end.x,end.y,end.z)
     })
     lines.setDrawRange(0,traces.length*2)
-    points.needsUpdate=ends.needsUpdate=true
+    ends.needsUpdate=true
   }
   return {impact,update}
 }
@@ -145,11 +157,17 @@ function ordnance(scene,effects) {
   }
   return {update,blast,dispose}
 }
+function soldierActor(team) {
+  const soldier=createSoldier(team)
+  return {kind:team,root:soldier.root,fire:w=>soldier.fire(w),hurt(){},dispose:()=>soldier.dispose(),
+    update:(dt,p,moving)=>soldier.update(dt,{moving,crouch:p.crouch,pitch:p.pitch,dead:p.hp<=0,weapon:p.weapon})}
+}
 export function arena(room,profile) {
   const renderer=new T.WebGLRenderer({canvas:$('view'),antialias:true,powerPreference:'high-performance'})
   renderer.autoClear=false
   const scene=new T.Scene()
   const camera=new T.PerspectiveCamera(70,1,.055,320)
+  const map=maps[room.map]
   const world=buildWorld(scene,room.map,renderer)
   const effects=createEffects(scene)
   const grenades=ordnance(scene,effects)
@@ -157,7 +175,13 @@ export function arena(room,profile) {
   scene.add(item.root)
   const hand=createViewModel()
   const actors=new Map()
+  // Zombie mode adds the tomb's events, the undead and the helicopter.
+  const night=map.zombie?nightfall({scene,camera,world,map,renderer,hud:$('hud'),mobile:matchMedia('(pointer:coarse)').matches}):null
   let bob=0, foot=0, viewId, eye=1.6, clock=0
+  const where=id=>{
+    const a=actors.get(id)
+    return a?{x:a.root.position.x,y:a.root.position.y,z:a.root.position.z,yaw:a.root.rotation.y}:null
+  }
   function resize(){
     const scale=Math.min(profile.quality,Math.sqrt(3800000/(innerWidth*innerHeight)))
     renderer.setPixelRatio(scale)
@@ -175,16 +199,31 @@ export function arena(room,profile) {
   function shot(event,shooter) {
     const {dist,pan}=spatial(shooter)
     const local=event.id===viewId
+    // Only the dead bleed. Bullets pass harmlessly over raiders in zombie mode.
+    const target=night&&event.hit?actors.get(event.hit):null
+    const bleeds=!!target&&target.kind!=='raider'
     if(isGun(event.weapon)){
       const tip=local?vec(.13,-.12,-.83).applyQuaternion(camera.quaternion).add(camera.position):
         vec(shooter.x,shooter.y+eyeHeight(shooter)-.16,shooter.z)
-      effects.impact(tip,vec(event.x,event.y,event.z))
+      effects.impact(tip,vec(event.x,event.y,event.z),false,bleeds)
+      if(bleeds)target.hurt()
       gunshot(event.weapon,local?0:dist,local?0:pan)
+    }else if(event.weapon==='claw'){
+      const level=local?1:1/(1+dist*.2)
+      if(event.hit){
+        sounds.bite(level,local?0:pan)
+        effects.impact(null,vec(event.x,event.y,event.z),false,true)
+        if(event.hit===viewId)night?.jolt(1,'#8a0000')
+      }else sounds.swipe(level*.8,local?0:pan)
     }else if(event.weapon==='knife'||event.type==='throw'){
       cue(event.type==='throw'?'throw':'slash',local?1:1/(1+dist*.32),local?0:pan)
+      if(bleeds&&event.weapon==='knife'){
+        effects.impact(null,vec(event.x,event.y,event.z),false,true)
+        target.hurt()
+      }
     }else return
     if(local)hand.fire(event.weapon)
-    else actors.get(shooter.id)?.soldier.fire(event.weapon)
+    else actors.get(shooter.id)?.fire(event.weapon)
   }
   function blast(event){
     const {dist,pan}=spatial(event)
@@ -199,23 +238,31 @@ export function arena(room,profile) {
     clock+=dt
     viewId=player.id
     const {aim,moving,sprint,swayX,swayY}=controls
-    for(const [id,{soldier}] of actors){
+    for(const [id,actor] of actors){
       if(!state.players.some(p=>p.id===id)){
-        scene.remove(soldier.root)
-        soldier.dispose()
+        actor.dispose()
         actors.delete(id)
       }
     }
     for(const p of state.players){
       if(p.id===room.id)continue
-      if(!actors.has(p.id)){
-        const soldier=createSoldier(p.team)
-        soldier.root.position.set(p.x,p.y,p.z)
-        scene.add(soldier.root)
-        actors.set(p.id,{soldier,foot:0})
+      // Bitten raiders change body when they turn, and escaped ones leave the map.
+      const kind=night?night.look(p):p.team
+      let actor=actors.get(p.id)
+      if(actor&&actor.kind!==kind){
+        actor.dispose()
+        actors.delete(p.id)
+        actor=null
       }
-      const actor=actors.get(p.id)
-      const {root}=actor.soldier
+      if(!kind)continue
+      if(!actor){
+        actor=night?night.actor(kind):soldierActor(p.team)
+        actor.foot=0
+        actor.root.position.set(p.x,p.y,p.z)
+        scene.add(actor.root)
+        actors.set(p.id,actor)
+      }
+      const {root}=actor
       const delta=Math.hypot(root.position.x-p.x,root.position.z-p.z)
       const speed=clamp(delta*3.6,0,1)
       const alpha=delta>3?1:1-Math.exp(-dt*26)
@@ -225,11 +272,12 @@ export function arena(room,profile) {
       // the camera is about to pass through its helmet.
       const separation=Math.hypot(root.position.x-player.x,root.position.z-player.z)
       root.visible=viewId!==p.id&&(p.team!==player.team||separation>1.18)
-      actor.soldier.update(dt,{moving:speed,crouch:p.crouch,pitch:p.pitch,dead:p.hp<=0,weapon:p.weapon})
-      if(speed>.3&&p.hp&&root.visible&&!p.crouch&&p.y===0&&(actor.foot-=dt)<=0){
+      actor.update(dt,p,speed)
+      night?.voice(actor,p,dt)
+      if(speed>.3&&p.hp&&root.visible&&!p.crouch&&!p.vy&&(actor.foot-=dt)<=0){
         const {dist,pan}=spatial(p)
         if(dist<17)cue('foot',1/(1+.23*dist),pan)
-        actor.foot=.33
+        actor.foot=night&&kind!=='raider'?.26:.33
       }
     }
     const obj=state.bomb||state.sample
@@ -241,36 +289,44 @@ export function arena(room,profile) {
     }
     const pace=sprint?1.45:player.crouch?.63:1
     bob+=dt*10.6*pace*moving
-    if(moving&&player.hp&&player.y<=.01&&(foot-=dt)<=0){
+    if(moving&&player.hp&&!player.vy&&(foot-=dt)<=0){
       cue('foot',player.crouch?.13:.61)
       foot=.31/pace
     }
     eye=damp(eye,player.hp?eyeHeight(player):.48,18,dt)
+    const escaped=night&&player.role==='escaped'
     camera.position.set(player.x,player.y+eye+Math.sin(bob*2)*.017*moving*(1-aim),player.z)
+    // Escaped raiders watch from the helicopter's open door.
+    if(escaped)camera.position.copy(night.seat())
     camera.rotation.set(view.pitch,view.yaw,0,'YXZ')
+    const shake=night?.shake||0
+    if(shake){
+      camera.position.x+=(Math.random()-.5)*shake
+      camera.position.y+=(Math.random()-.5)*shake
+      camera.rotation.z+=(Math.random()-.5)*shake*.6
+    }
     camera.fov=(camera.aspect<1?83:68)+(sprint?4:0)-aim*(player.weapon==='sniper'?48:15)
     camera.updateProjectionMatrix()
-    world.update(dt,clock)
+    night?.update(dt,state,player,{where,id:player.id,spectating:player.id!==room.id})
+    world.update(dt,clock,{camera,awake:night?.awake,undead:night&&player.role==='zombie'})
     grenades.update(dt,state.grenades||[])
     effects.update(dt)
-    hand.update(dt,{weapon:player.weapon,aim,moving,sprint,crouch:player.crouch,reload:player.reload,swayX,swayY})
+    hand.update(dt,{weapon:player.weapon,aim,moving,sprint,crouch:player.crouch,reload:player.reload,swayX,swayY,shade:night?(player.role==='zombie'?.34:.45):1})
     renderer.clear()
     renderer.render(scene,camera)
-    if(player.hp && !(player.weapon==='sniper'&&aim>.8)){
+    if(player.hp && !escaped && !(player.weapon==='sniper'&&aim>.8)){
       renderer.clearDepth()
       renderer.render(hand.scene,hand.camera)
     }
   }
   function dispose(){
-    for(const {soldier} of actors.values()){
-      scene.remove(soldier.root)
-      soldier.dispose()
-    }
+    for(const actor of actors.values())actor.dispose()
+    night?.dispose()
     hand.dispose()
     grenades.dispose()
     world.dispose()
     scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose()})
     renderer.dispose()
   }
-  return {camera,draw,shot,blast,explode,dispose,resize}
+  return {camera,draw,shot,blast,explode,dispose,resize,get heliYaw(){return night?.heliYaw}}
 }

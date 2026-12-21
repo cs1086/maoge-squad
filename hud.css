@@ -129,3 +129,28 @@
   #game #touchpad{--base:calc(100px + env(safe-area-inset-bottom))}
   #spectate{bottom:18%}
 }
+/* 喪屍模式: vignette, film grain, infection, omens and whispers. */
+#dread,#infection,.scareflash{position:absolute;inset:0;pointer-events:none}
+#dread{display:none;overflow:hidden;background:radial-gradient(ellipse at center,transparent 42%,#000000a6 82%,#000000ee 100%)}
+#hud.crypt #dread{display:block}
+#dread:after{content:"";position:absolute;inset:-50%;background-image:var(--grain);opacity:.075;mix-blend-mode:overlay;animation:grain .45s steps(3) infinite}
+#hud.undead #dread{background:radial-gradient(ellipse at center,#4a000010 38%,#5a0000a8 80%,#1c0000f2 100%)}
+@keyframes grain{0%{transform:translate(0,0)}33%{transform:translate(-6%,4%)}66%{transform:translate(5%,-7%)}100%{transform:translate(-3%,6%)}}
+#infection{display:grid;place-content:center;gap:4px;text-align:center;background:radial-gradient(ellipse,transparent 28%,#6a00007a 66%,#2c0000e6);animation:infection 1s ease-in-out infinite}
+#infection[hidden]{display:none}
+#infection b{font:900 clamp(24px,3vw,44px) var(--strong);color:#ff3b2f;letter-spacing:.24em}
+#infection span{font:700 clamp(46px,6vw,84px)/1 Raj;color:#fff}
+@keyframes infection{50%{opacity:.72}}
+#omen{position:absolute;top:28%;left:50%;transform:translateX(-50%);white-space:nowrap;font:900 clamp(34px,5.2vw,78px) var(--strong);color:#d41d12;letter-spacing:.3em;text-shadow:0 0 16px #000,0 0 44px #7a0000;animation:omen 3.5s ease-out forwards}
+@keyframes omen{0%{opacity:0;transform:translateX(-50%) scale(1.5)}9%{opacity:1;transform:translateX(-50%) scale(1)}78%{opacity:1}100%{opacity:0;transform:translateX(-50%) scale(.96)}}
+.whisper{position:absolute;left:50%;bottom:26%;transform:translateX(-50%);white-space:nowrap;font:700 clamp(18px,2.1vw,30px) var(--strong);color:#d8d0bd;letter-spacing:.5em;text-shadow:0 0 10px #000,0 0 3px #500}
+.scareflash{opacity:0}
+.crew .row{grid-template-columns:1fr 15% 11% 11% 11%}
+#hud.crypt .topscore b{min-width:1.2em}
+#hud.crypt #red{border-top-color:#ffcf7a;background:linear-gradient(90deg,#3e2e12ac,#6a4e1cee)}
+#hud.crypt #blue{border-top-color:#a4e05a;background:linear-gradient(90deg,#2f4a12ee,#1d300bac)}
+@media(pointer:coarse),(max-width:830px),(max-height:525px){
+  .whisper{bottom:34%;letter-spacing:.25em}
+  #omen{top:24%;letter-spacing:.15em}
+}
+#hud.crypt #spectate{bottom:auto;top:66%;color:#ffcf7a}

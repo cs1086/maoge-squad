@@ -1,3 +1,5 @@
+import { buildCrypt } from './crypt.js'
+
 // Metres, x right and z south. Only the boxes listed here obstruct movement
 // and fire. The decorative roofs span passages above jump height.
 function makeMap(width, depth) {
@@ -14,7 +16,9 @@ function makeMap(width, depth) {
 const satellite = makeMap(66, 84)
 const nerve = makeMap(62, 82)
 const peng = makeMap(68, 88)
-export const maps = { satellite, nerve, peng }
+// Zombie mode: up to 12 raiders against the tomb's king and anyone he bites.
+const crypt = buildCrypt()
+export const maps = { satellite, nerve, peng, crypt }
 
 function place(map) {
   return (kind, x, z, w, d, h) => map.boxes.push({ kind, x, z, w, d, h })

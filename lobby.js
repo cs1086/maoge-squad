@@ -23,6 +23,7 @@ function save() {
   $('sound').setAttribute('aria-pressed',!volume())
   setVolume(volume())
   document.querySelectorAll('[data-map]').forEach(el=>el.setAttribute('aria-pressed',el.dataset.map===profile.map))
+  $('headcount').innerHTML=profile.map==='crypt'?'12 人<small>合作逃生</small>':'9 <small>VS</small> 9'
 }
 function notify(message) {
   clearTimeout(noticeId)
@@ -93,7 +94,8 @@ function open(id) {
         '<p><b>裝備　</b>1 步槍、2 手槍、3 小刀、4 狙擊槍、5 手榴彈、6 閃光彈、7 衝鋒槍。'+(mobile?'點選裝備列，再按子彈鍵使用。':'切換後按左鍵使用。')+'手榴彈會炸傷自己，閃光彈也會影響隊友。</p>'+
         '<p><b>'+mapNames.satellite+'　</b>攻方在 A 或 B 點按住'+action+'安裝炸彈，守方須在 30 秒內按住'+action+'拆除。炸彈啟動後，攻方全滅仍可引爆。</p>'+
         '<p><b>'+mapNames.nerve+'　</b>攻方在實驗室按住'+action+'取樣，帶回己方撤離區。持有者陣亡時樣本掉落，隊友可接手。守方阻止撤離即可。</p>'+
-        '<p><b>'+mapNames.peng+'　</b>攻方任一人衝入碼頭的黃色登艇區即可獲勝。守方要封鎖通往潛艇的路線。</p>','guide')
+        '<p><b>'+mapNames.peng+'　</b>攻方任一人衝入碼頭的黃色登艇區即可獲勝。守方要封鎖通往潛艇的路線。</p>'+
+        '<p><b>'+mapNames.crypt+'　</b>喪屍模式，最多 12 人組成盜墓隊，不足由 AI 補位。穿過墳地進入地下墓室，在主墓室按住'+action+'取走夜明珠會喚醒殭屍王。被咬的人兩秒後屍變，開始追咬其他人。子彈只能擊倒殭屍，殭屍王無法被殺死。逃出古墓並登上直升機才算獲勝。</p>','guide')
       break
     }
     case 'settings':
@@ -116,15 +118,23 @@ function open(id) {
       modal.querySelector('.primary').onclick=close
       break
     case 'create':
-      form('建立房間','plus','<label for="mapSelect">作戰地圖</label><select id="mapSelect"><option value="satellite">'+mapNames.satellite+'　／　爆破任務</option><option value="nerve">'+mapNames.nerve+'　／　樣本撤離</option><option value="peng">'+mapNames.peng+'　／　潛艇逃脫</option></select>'+
-        '<label for="sideSelect">房主陣營</label><select id="sideSelect"><option value="red">攻方　／　紅隊</option><option value="blue">守方　／　藍隊</option></select>'+
-        '<label><input type="checkbox" checked id="bots">AI 補位</label><p id="botsInfo"></p><p>私人房間最多 18 人。進場後可在選單複製房號。'+(pages?'房主負責連線，請保持分頁開啟並留在前景。':'')+'</p>','建立並進入',()=>{
+      form('建立房間','plus','<label for="mapSelect">作戰地圖</label><select id="mapSelect"><option value="satellite">'+mapNames.satellite+'　／　爆破任務</option><option value="nerve">'+mapNames.nerve+'　／　樣本撤離</option><option value="peng">'+mapNames.peng+'　／　潛艇逃脫</option><option value="crypt">'+mapNames.crypt+'　／　喪屍模式</option></select>'+
+        '<div id="sidePick"><label for="sideSelect">房主陣營</label><select id="sideSelect"><option value="red">攻方　／　紅隊</option><option value="blue">守方　／　藍隊</option></select></div>'+
+        '<label><input type="checkbox" checked id="bots">AI 補位</label><p id="botsInfo"></p><p id="roomInfo"></p>','建立並進入',()=>{
           profile.map=$('mapSelect').value
           save()
           start('create','',$('bots').checked,$('sideSelect').value)
         })
       $('mapSelect').value=profile.map
-      $('bots').onchange=()=>{$('botsInfo').textContent=$('bots').checked?'補足至少 3 對 3，可以單人開始。':'房內可自由練習，兩隊都有玩家時自動開戰。'}
+      // Zombie rooms have one crew of up to twelve, so there is no side to pick.
+      $('bots').onchange=$('mapSelect').onchange=()=>{
+        const crypt=$('mapSelect').value==='crypt'
+        $('sidePick').hidden=crypt
+        $('botsInfo').textContent=crypt
+          ?($('bots').checked?'AI 補位至 12 人，可以單人開始。':'只有真人組成盜墓隊，殭屍王依然會甦醒。')
+          :($('bots').checked?'補足至少 3 對 3，可以單人開始。':'房內可自由練習，兩隊都有玩家時自動開戰。')
+        $('roomInfo').textContent='私人房間最多 '+(crypt?12:18)+' 人。進場後可在選單複製房號。'+(pages?'房主負責連線，請保持分頁開啟並留在前景。':'')
+      }
       $('bots').onchange()
       break
     case 'join':

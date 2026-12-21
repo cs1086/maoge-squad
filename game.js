@@ -43,6 +43,9 @@ export async function connect(join,profile,menu,signal){
 
 function createMatch(socket,send,room,profile,menu,touch){
   const art=arena(room,profile), ui=hud(room), map=maps[room.map]
+  // Zombie mode: no spectating, the undead keep their own view even when
+  // knocked down, and escaped raiders only look around from the helicopter.
+  const zombie=!!map.zombie
   const canvas=$('view'), keys=new Set(), inputs=[]
   const events=new AbortController()
   const on=(node,type,fn)=>node.addEventListener(type,fn,{signal:events.signal})
@@ -50,7 +53,7 @@ function createMatch(socket,send,room,profile,menu,touch){
   let seq=0,slot=1,shooting=false,aiming=false,yaw=0,pitch=0,aim=0,swayX=0,swayY=0
   let recoil=0, last=performance.now(), sent=0, pinged=0, lastState=last, latency=0
   function turn(dx,dy) {
-    if(paused||!me?.hp)return
+    if(paused||!me||!me.hp&&!zombie)return
     const factor=.00225*profile.sensitivity/100*(1-aim*(me.weapon==='sniper'?.72:.26))
     yaw-=dx*factor
     pitch=Math.max(-1.54,Math.min(1.54,pitch-dy*factor))
@@ -81,7 +84,7 @@ function createMatch(socket,send,room,profile,menu,touch){
   function ads(value){aiming=value;transmit()}
   function empty(n){return n===5&&!me?.frags||n===6&&!me?.flashes}
   function equip(n){
-    if(paused||!me?.hp||!SLOTS[n]||empty(n))return
+    if(paused||!me?.hp||!SLOTS[n]||empty(n)||zombie&&me.role!=='human')return
     slot=n
     transmit()
   }
@@ -92,7 +95,7 @@ function createMatch(socket,send,room,profile,menu,touch){
   }
   const allies=()=>state.players.filter(p=>p.team===me.team&&p.hp>0)
   function cycle(){
-    if(!me||me.hp)return
+    if(!me||me.hp||zombie)return
     const options=allies()
     watch=options[(options.findIndex(p=>p.id===watch)+1)%options.length]?.id
   }
@@ -167,7 +170,7 @@ function createMatch(socket,send,room,profile,menu,touch){
     lastState=now
     const reset=!state||state.round!==next.round||next.phase==='waiting'&&state.phase!=='waiting'
     if(reset){
-      yaw=player.team==='blue'?Math.PI:0
+      yaw=zombie?player.yaw:player.team==='blue'?Math.PI:0
       pitch=recoil=aim=0
       slot=player.slot||slotFor(player.weapon)
       watch=undefined
@@ -178,13 +181,23 @@ function createMatch(socket,send,room,profile,menu,touch){
     if(next.reason==='炸彈已引爆'&&!state?.reason&&next.bomb)art.explode(next.bomb)
     if(player.reload&&!me?.reload)cue('reload')
     if(me?.hp&&!player.hp)release()
+    if(zombie&&!reset&&me&&me.role!==player.role){
+      // Bitten, turned or boarded: drop predicted input and pick up the new body.
+      slot=player.slot||slotFor(player.weapon)
+      inputs.length=0
+      local={...player}
+      if(player.role==='escaped'){
+        yaw=(art.heliYaw??2.28)-Math.PI/2
+        pitch=-.12
+      }
+    }
     state=next
     me=player
     if(empty(slot))slot=player.slot
     // Replay the portion of our recent movement that the server hasn't simulated.
     while(inputs.length&&inputs[0].input.seq<=me.seq)inputs.shift()
     const target={...me}
-    if(me.hp&&(state.phase==='live'||state.phase==='waiting')){
+    if(me.hp&&me.role!=='escaped'&&(state.phase==='live'||state.phase==='waiting')){
       for(let i=0;i<inputs.length;i++){
         const span=(inputs[i+1]?.now??now)-Math.max(now-250,inputs[i].now)
         if(span>0)movePlayer(target,inputs[i].input,map,span*.001)
@@ -220,12 +233,12 @@ function createMatch(socket,send,room,profile,menu,touch){
     if(!state||document.hidden)return
     if(now-pinged>2400){send({type:'ping',time:now});pinged=now}
     if(now-sent>=1000/35)transmit(now)
-    const active=me.hp&&(state.phase==='live'||state.phase==='waiting')&&!paused
+    const active=me.hp&&me.role!=='escaped'&&(state.phase==='live'||state.phase==='waiting')&&!paused
     const input=sample()
     const prevX=local.x,prevZ=local.z
     if(active)movePlayer(local,input,map,dt)
     let player=local,view={yaw,pitch:pitch+recoil}
-    if(!me.hp){
+    if(!me.hp&&!zombie){
       const live=allies()
       player=live.find(other=>other.id===watch)||live[0]||local
       watch=player.id

@@ -9,15 +9,15 @@ export const STEP = 1 / 60
 const TEAMS = ['red', 'blue']
 const CALLSIGNS = ['Echo', 'Hawk', 'Frost', 'Viper', 'Atlas', 'Lynx', 'Raven', 'Ghost', 'Wolf']
 const limit = (n, max = 1) => Number.isFinite(n) ? Math.max(-max, Math.min(max, n)) : 0
-const rounded = n => Math.round(n * 1000) / 1000
+export const rounded = n => Math.round(n * 1000) / 1000
 
-function safeName(name) {
+export function safeName(name) {
   if (typeof name !== 'string') return '遊騎兵'
   const clean = name.replace(/[<>&"'\p{Cc}\p{Cf}]/gu, '').trim()
   return Array.from(clean).slice(0, 14).join('') || '遊騎兵'
 }
 
-function loadout(key) {
+export function loadout(key) {
   const { mag, reserve } = WEAPONS[key]
   return { weapon: key, ammo: mag, reserve }
 }
@@ -34,14 +34,14 @@ function equip(p, slot) {
   p.drawing = true
 }
 
-function grenadeState(g) {
+export function grenadeState(g) {
   return {
     id: g.id, owner: g.owner, weapon: g.weapon, time: rounded(g.time),
     x: rounded(g.x), y: rounded(g.y), z: rounded(g.z),
   }
 }
 
-function snapshot(p) {
+export function snapshot(p) {
   return {
     id: p.id, team: p.team, name: p.name, bot: p.bot,
     x: rounded(p.x), y: rounded(p.y), z: rounded(p.z), vy: rounded(p.vy),
@@ -57,6 +57,7 @@ export class Match {
   constructor(map, bots = true) {
     this.map = maps[map]
     this.bots = bots
+    this.capacity = MAX_PLAYERS
     this.players = []
     this.nextId = 1
     this.nextGrenade = 1

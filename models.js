@@ -1,10 +1,39 @@
 import * as T from 'three'
-import { group, release, muzzle, PI } from './models/parts.js'
+import { group, parts, release, muzzle, sides, PI } from './models/parts.js'
 import { finishes, weapon, glove } from './models/weapons.js'
 import { isEquipment, makeEquipment } from './models/equipment.js'
 export { createSoldier } from './models/soldier.js'
 
 const {clamp, lerp, smoothstep, damp} = T.MathUtils
+
+// Zombie mode: the infected see their own rotting arms and hooked nails.
+function clawArms(scene) {
+  const root = group(scene)
+  const material = new T.MeshLambertMaterial({ vertexColors: true })
+  const skin = 0x7c876e, dark = 0x4a5340, sleeve = 0x5f5440, gore = 0x5a0a08, nail = 0xcfc59a
+  const arms = sides.map(s => {
+    const arm = group(root, s * 0.3, -0.33, 0.08)
+    arm.rotation.order = 'YXZ'
+    const b = parts()
+    const hand = s * -22, thumb = hand - s * 40
+    b.rod(sleeve, [0, -10, 40], [s * -6, 18, -150], 62, 56)
+    b.rod(skin, [0, 10, -100], [s * -20, 64, -430], 40, 33)
+    b.box(gore, s * 10, 44, -260, 50, 20, 90, 6)
+    b.box(dark, s * -14, 30, -330, 36, 18, 60, 6)
+    b.oval(skin, hand, 70, -470, 95, 48, 120)
+    for (const f of [-1.5, -0.5, 0.5, 1.5]) {
+      const x = hand + f * 22
+      b.rod(skin, [x, 72, -510], [x + f * 6, 58, -585], 12, 9)
+      b.rod(nail, [x + f * 6, 58, -585], [x + f * 9, 34, -630], 8, 2)
+    }
+    b.rod(skin, [thumb, 66, -450], [thumb - s * 24, 56, -520], 13, 10)
+    b.rod(nail, [thumb - s * 24, 56, -520], [thumb - s * 32, 40, -556], 8, 2)
+    b.mesh(arm, material)
+    return { s, arm }
+  })
+  root.visible = false
+  return { root, arms }
+}
 
 export function createViewModel() {
   const scene = new T.Scene()
@@ -15,7 +44,9 @@ export function createViewModel() {
   edge.position.set(4, 2, -1)
   const fill = new T.DirectionalLight(0xf1f5ff, 0.91)
   fill.position.set(-1, 3, 4)
-  scene.add(sun, edge, fill, new T.HemisphereLight(0xe4f3ff, 0xcba579, 1.6))
+  const sky = new T.HemisphereLight(0xe4f3ff, 0xcba579, 1.6)
+  scene.add(sun, edge, fill, sky)
+  const lamps = [sun, edge, fill, sky].map(light => [light, light.intensity])
 
   const rig = group(scene)
   const finish = finishes()
@@ -36,9 +67,16 @@ export function createViewModel() {
   })
   let current, lastType, phase = 0, clock = 0, run = 0, walk = 0
   let kick = 0, flashTime = 0, xLag = 0, yLag = 0, swap = 0, ejected = 0
-  let action = null, age = 0
+  let action = null, age = 0, claws = null, strikes = 0
+  const duration = type => ({ knife: 0.41, claw: 0.38 })[type] ?? 0.23
 
   function fire(type = lastType) {
+    if (type === 'claw') {
+      action = type
+      age = 0
+      strikes++
+      return
+    }
     if (isEquipment(type)) {
       action = type
       age = 0
@@ -56,10 +94,15 @@ export function createViewModel() {
   }
 
   function update(dt, state) {
-    const {weapon: selected = 'rifle', aim = 0, moving = 0, reload = 0, sprint, crouch, swayX = 0, swayY = 0} = state
-    if (action && age >= (action === 'knife' ? 0.41 : 0.23)) action = null
+    const {weapon: selected = 'rifle', aim = 0, moving = 0, reload = 0, sprint, crouch, swayX = 0, swayY = 0, shade = 1} = state
+    if (action && age >= duration(action)) action = null
+    if (action === 'claw' && selected !== 'claw') action = null
+    for (const [light, base] of lamps) light.intensity = base * shade
     const type = action || selected
-    if (type !== lastType) {
+    const clawing = type === 'claw'
+    if (clawing && !claws) claws = clawArms(scene)
+    if (claws) claws.root.visible = clawing
+    if (!clawing && type !== lastType) {
       if (current) {
         current.root.visible = false
         swap = 1
@@ -90,6 +133,32 @@ export function createViewModel() {
     const sway = hip * (xLag * 0.00037 + Math.sin(phase) * walk * (0.008 + run * 0.007))
     const bob = hip * (yLag * 0.00032 + Math.sin(clock * 2.8) * 0.0016 + Math.cos(phase * 2) * walk * (0.005 + run * 0.006))
     const narrow = clamp(camera.aspect / 1.36, 0.45, 1)
+    if (clawing) {
+      // Arms pump while running; each attack rakes one hand across the view.
+      rig.visible = false
+      for (const c of cases) c.shell.visible = false
+      flash.visible = false
+      flare.intensity = 0
+      const t = action ? Math.min(1, age / duration('claw')) : 1
+      for (const {s, arm} of claws.arms) {
+        const active = action && s === (strikes % 2 ? 1 : -1)
+        const arc = active ? Math.sin(t * PI) : 0
+        const sweep = active ? smoothstep(t, 0.1, 0.65) : 0
+        const pump = Math.sin(phase + (s > 0 ? 0 : PI)) * walk
+        arm.position.set(
+          s * 0.3 * narrow - s * 0.3 * arc + sway,
+          -0.33 + bob + pump * 0.025 + arc * 0.1 - run * 0.03,
+          0.08 - pump * 0.06 - arc * 0.14,
+        )
+        arm.rotation.set(
+          0.18 + pump * 0.1 - run * 0.15 + arc * 0.25,
+          s * 0.08 + s * (0.55 - sweep * 1.4) * arc,
+          s * (0.12 + Math.sin(clock * 1.7 + s) * 0.03) - s * arc * 0.7,
+        )
+      }
+      if (action) age += dt
+      return
+    }
     if (isEquipment(type)) {
       rig.visible = true
       for (const c of cases) c.shell.visible = false

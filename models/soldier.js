@@ -6,6 +6,8 @@ const suit = 0x353c40, olive = 0x686345, webbing = 0x4e4c36, leather = 0x4b4131
 const colors = {
   red: [0xef3423, 0xa42920, 0xff9d54],
   blue: [0x2681fb, 0x1946a7, 0x62d7ff],
+  // Zombie mode tomb raiders: khaki webbing and a warm headlamp.
+  raider: [0xb8955a, 0x5c4a2e, 0xfff0c0],
 }
 const {damp, lerp, clamp} = T.MathUtils
 
@@ -224,7 +226,7 @@ export function createSoldier(team) {
   let action = null, age = 0
   let cycle = Math.random() * 6, gait = 0, duck = 0, kick = 0, death = 0
   let lastType, disposed = false
-  function update(dt, {moving = 0, pitch = 0, crouch, weapon = 'rifle', dead}) {
+  function update(dt, {moving = 0, pitch = 0, crouch, weapon = 'rifle', dead, grounded}) {
     if (action && (dead || age >= (action === 'knife' ? 0.41 : 0.23))) action = null
     if (action) weapon = action
     if (weapon !== lastType) {
@@ -238,7 +240,8 @@ export function createSoldier(team) {
     cycle += (11 - duck * 3) * gait * dt
     death = dead ? Math.min(1, death + dt * 2.3) : 0
     const fall = death * (2 - death)
-    shadow.visible = root.position.y < 0.05
+    // Multi-level maps say whether the soldier stands on something.
+    shadow.visible = grounded ?? root.position.y < 0.05
     const bob = Math.sin(cycle * 2) * gait * 0.035
     body.position.set(0, lerp(0.88 - duck * 0.52 + bob, 0.18, fall), duck * 0.109 + fall * 0.39)
     body.rotation.x = PI / 2 * fall - 0.12 * duck

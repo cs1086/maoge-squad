@@ -1,0 +1,455 @@
+import { mixer } from './audio.js'
+
+// Horror sound design for 屍王古墓, synthesised like the rest of the game:
+// a tomb reverb, wind and drone beds, a chase drum, and one-shot voices for
+// whispers, stingers, screams, the suona, bells, knocks and the undead.
+let bus = null
+const clamp = (n, a = -1, b = 1) => Math.max(a, Math.min(b, n))
+
+function impulse(ctx, seconds, decay) {
+  const length = Math.floor(ctx.sampleRate * seconds)
+  const buffer = ctx.createBuffer(2, length, ctx.sampleRate)
+  for (let c = 0; c < 2; c++) {
+    const data = buffer.getChannelData(c)
+    for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay)
+  }
+  return buffer
+}
+
+function setup() {
+  const m = mixer()
+  if (!m) return null
+  if (bus?.ctx === m.ctx) return bus
+  const { ctx, master, noise } = m
+  const out = ctx.createGain()
+  out.connect(master)
+  const convolver = ctx.createConvolver()
+  convolver.buffer = impulse(ctx, 3.2, 2.4)
+  const wet = ctx.createGain()
+  wet.gain.value = 0.5
+  convolver.connect(wet).connect(out)
+  const curve = new Float32Array(1024)
+  for (let i = 0; i < curve.length; i++) {
+    const x = i / 512 - 1
+    curve[i] = Math.tanh(x * 4)
+  }
+  bus = { ctx, out, convolver, wet, noise, curve, loops: null, beat: 0 }
+  return bus
+}
+
+// A voice: gain -> pan -> dry out and reverb send.
+function voice(level, pan = 0, reverb = 0.4, delay = 0) {
+  const b = setup()
+  if (!b || level <= 0.002) return null
+  const { ctx } = b
+  const gain = ctx.createGain(), stereo = ctx.createStereoPanner(), send = ctx.createGain()
+  gain.gain.value = level
+  stereo.pan.value = clamp(pan)
+  send.gain.value = reverb
+  gain.connect(stereo)
+  stereo.connect(b.out)
+  stereo.connect(send).connect(b.convolver)
+  return { b, ctx, gain, t: ctx.currentTime + delay }
+}
+
+function noiseSource(v, start, duration, rate = 1) {
+  const src = v.ctx.createBufferSource()
+  src.buffer = v.b.noise
+  src.loop = true
+  src.playbackRate.value = rate
+  src.start(start, Math.random() * 0.9)
+  src.stop(start + duration + 0.05)
+  return src
+}
+
+function envelope(param, start, attack, peak, hold, release) {
+  param.setValueAtTime(0.0001, start)
+  param.linearRampToValueAtTime(peak, start + attack)
+  param.setValueAtTime(peak, start + attack + hold)
+  param.exponentialRampToValueAtTime(0.0001, start + attack + hold + release)
+}
+
+function tone(v, type, freq, start, duration, peak, to = freq, attack = 0.01) {
+  const osc = v.ctx.createOscillator(), g = v.ctx.createGain()
+  osc.type = type
+  osc.frequency.setValueAtTime(freq, start)
+  if (to !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), start + duration)
+  envelope(g.gain, start, attack, peak, duration * 0.3, duration * 0.7)
+  osc.connect(g).connect(v.gain)
+  osc.start(start)
+  osc.stop(start + attack + duration + 0.05)
+  return osc
+}
+
+function filtered(v, type, freq, q, start, duration, peak, sweep, attack = 0.005) {
+  const src = noiseSource(v, start, attack + duration)
+  const f = v.ctx.createBiquadFilter(), g = v.ctx.createGain()
+  f.type = type
+  f.frequency.setValueAtTime(freq, start)
+  if (sweep) f.frequency.exponentialRampToValueAtTime(sweep, start + duration)
+  f.Q.value = q
+  envelope(g.gain, start, attack, peak, duration * 0.2, duration * 0.8)
+  src.connect(f).connect(g).connect(v.gain)
+  return { src, f, g }
+}
+
+export const sounds = {
+  whisper(level = 0.5, pan = 0) {
+    const v = voice(level, pan, 0.8)
+    if (!v) return
+    for (let i = 0; i < 9; i++) {
+      const start = v.t + i * (0.14 + Math.random() * 0.1)
+      const { f } = filtered(v, 'bandpass', 900 + Math.random() * 1800, 4 + Math.random() * 4, start, 0.12 + Math.random() * 0.18, 0.5)
+      f.frequency.linearRampToValueAtTime(700 + Math.random() * 2000, start + 0.2)
+    }
+    filtered(v, 'highpass', 3000, 0.7, v.t, 1.6, 0.12)
+  },
+  stinger(level = 1) {
+    const v = voice(level, 0, 0.6)
+    if (!v) return
+    for (const f of [92, 97.5, 184, 196, 739, 783, 1480]) tone(v, 'sawtooth', f, v.t, 1.8, 0.09, f * 0.97, 0.004)
+    tone(v, 'sine', 3200, v.t, 1.2, 0.08, 2600, 0.01)
+    filtered(v, 'highpass', 2000, 0.7, v.t, 0.5, 0.35)
+    tone(v, 'sine', 70, v.t, 0.9, 0.6, 32, 0.004)
+  },
+  scream(level = 0.7, pan = 0) {
+    const v = voice(level, pan, 0.7)
+    if (!v) return
+    const osc = v.ctx.createOscillator(), lfo = v.ctx.createOscillator(), depth = v.ctx.createGain()
+    const formant = v.ctx.createBiquadFilter(), g = v.ctx.createGain()
+    osc.type = 'sawtooth'
+    osc.frequency.setValueAtTime(620, v.t)
+    osc.frequency.exponentialRampToValueAtTime(1150, v.t + 0.25)
+    osc.frequency.exponentialRampToValueAtTime(780, v.t + 1.3)
+    lfo.frequency.value = 7.5
+    depth.gain.value = 40
+    lfo.connect(depth).connect(osc.frequency)
+    formant.type = 'bandpass'
+    formant.frequency.value = 1500
+    formant.Q.value = 1.4
+    envelope(g.gain, v.t, 0.05, 0.5, 0.7, 0.6)
+    osc.connect(formant).connect(g).connect(v.gain)
+    for (const node of [osc, lfo]) { node.start(v.t); node.stop(v.t + 1.5) }
+    filtered(v, 'bandpass', 2600, 2, v.t, 1.2, 0.25)
+  },
+  // A short phrase on the suona, the reed horn of funerals.
+  suona(level = 0.3, pan = 0) {
+    const v = voice(level, pan, 0.9)
+    if (!v) return
+    const scale = [440, 523.3, 587.3, 659.3, 784, 880]
+    const phrase = [[3, 0.5], [4, 0.3], [3, 0.3], [2, 0.6], [1, 0.4], [2, 0.3], [0, 1.1]]
+    const osc = v.ctx.createOscillator(), lfo = v.ctx.createOscillator(), depth = v.ctx.createGain()
+    const body = v.ctx.createBiquadFilter(), nasal = v.ctx.createBiquadFilter(), g = v.ctx.createGain()
+    osc.type = 'sawtooth'
+    lfo.frequency.value = 5.6
+    depth.gain.value = 9
+    lfo.connect(depth).connect(osc.frequency)
+    body.type = 'bandpass'
+    body.frequency.value = 1300
+    body.Q.value = 1.2
+    nasal.type = 'peaking'
+    nasal.frequency.value = 2600
+    nasal.gain.value = 9
+    let t = v.t
+    osc.frequency.setValueAtTime(scale[phrase[0][0]], t)
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.linearRampToValueAtTime(0.5, t + 0.06)
+    for (const [note, length] of phrase) {
+      osc.frequency.exponentialRampToValueAtTime(scale[note], t + 0.07)
+      t += length
+    }
+    g.gain.setValueAtTime(0.5, t - 0.3)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2)
+    osc.connect(body).connect(nasal).connect(g).connect(v.gain)
+    for (const node of [osc, lfo]) { node.start(v.t); node.stop(t + 0.3) }
+  },
+  bell(level = 0.35, pan = 0) {
+    const v = voice(level, pan, 0.7)
+    if (!v) return
+    for (let k = 0; k < 4; k++) {
+      const start = v.t + k * (0.09 + Math.random() * 0.12), f0 = 1700 + Math.random() * 300
+      for (const [ratio, amp] of [[1, 0.3], [2.76, 0.16], [5.4, 0.08], [8.93, 0.04]]) tone(v, 'sine', f0 * ratio, start, 0.9, amp)
+    }
+  },
+  knock(level = 0.6, pan = 0, count = 3) {
+    const v = voice(level, pan, 0.5)
+    if (!v) return
+    for (let k = 0; k < count; k++) {
+      const start = v.t + k * 0.32 + Math.random() * 0.04
+      filtered(v, 'lowpass', 500, 1, start, 0.12, 0.8)
+      tone(v, 'sine', 95, start, 0.14, 0.7, 60, 0.002)
+    }
+  },
+  creak(level = 0.4, pan = 0) {
+    const v = voice(level, pan, 0.6)
+    if (!v) return
+    const osc = v.ctx.createOscillator(), f = v.ctx.createBiquadFilter(), g = v.ctx.createGain()
+    osc.type = 'sawtooth'
+    osc.frequency.setValueAtTime(60, v.t)
+    for (let k = 1; k < 12; k++) osc.frequency.linearRampToValueAtTime(55 + Math.random() * 90, v.t + k * 0.1)
+    f.type = 'bandpass'
+    f.frequency.value = 900
+    f.Q.value = 3
+    envelope(g.gain, v.t, 0.15, 0.5, 0.7, 0.4)
+    osc.connect(f).connect(g).connect(v.gain)
+    osc.start(v.t)
+    osc.stop(v.t + 1.4)
+  },
+  growl(level = 0.4, pan = 0, pitch = 1) {
+    const v = voice(level, pan, 0.4)
+    if (!v) return
+    const duration = 0.5 + Math.random() * 0.6
+    const osc = v.ctx.createOscillator(), trem = v.ctx.createOscillator(), depth = v.ctx.createGain()
+    const shaper = v.ctx.createWaveShaper(), f = v.ctx.createBiquadFilter(), g = v.ctx.createGain(), am = v.ctx.createGain()
+    osc.type = 'sawtooth'
+    osc.frequency.setValueAtTime(80 * pitch, v.t)
+    osc.frequency.linearRampToValueAtTime((60 + Math.random() * 40) * pitch, v.t + duration)
+    trem.frequency.value = 18 + Math.random() * 14
+    depth.gain.value = 0.5
+    am.gain.value = 0.5
+    trem.connect(depth).connect(am.gain)
+    shaper.curve = v.b.curve
+    f.type = 'lowpass'
+    f.frequency.value = 700 * pitch
+    envelope(g.gain, v.t, 0.06, 0.5, duration * 0.5, duration * 0.5)
+    osc.connect(shaper).connect(f).connect(am).connect(g).connect(v.gain)
+    for (const node of [osc, trem]) { node.start(v.t); node.stop(v.t + duration + 0.1) }
+    filtered(v, 'bandpass', 400 * pitch, 2, v.t, duration, 0.4)
+  },
+  bite(level = 0.8, pan = 0) {
+    const v = voice(level, pan, 0.25)
+    if (!v) return
+    filtered(v, 'highpass', 1800, 0.8, v.t, 0.08, 0.9)
+    filtered(v, 'bandpass', 700, 1.5, v.t + 0.05, 0.25, 0.8, 200)
+    tone(v, 'sine', 140, v.t, 0.18, 0.5, 50, 0.002)
+  },
+  swipe(level = 0.4, pan = 0) {
+    const v = voice(level, pan, 0.2)
+    if (v) filtered(v, 'bandpass', 1200, 1.2, v.t, 0.2, 0.6, 300)
+  },
+  roar(level = 1, pan = 0) {
+    const v = voice(level, pan, 0.9)
+    if (!v) return
+    for (const [f, d] of [[48, 2.6], [61, 2.4], [96, 2.2], [143, 1.8]]) {
+      const osc = v.ctx.createOscillator(), shaper = v.ctx.createWaveShaper(), g = v.ctx.createGain()
+      osc.type = 'sawtooth'
+      osc.frequency.setValueAtTime(f * 1.3, v.t)
+      osc.frequency.exponentialRampToValueAtTime(f, v.t + 0.4)
+      osc.frequency.exponentialRampToValueAtTime(f * 0.8, v.t + d)
+      shaper.curve = v.b.curve
+      envelope(g.gain, v.t, 0.15, 0.22, d * 0.5, d * 0.5)
+      osc.connect(shaper).connect(g).connect(v.gain)
+      osc.start(v.t)
+      osc.stop(v.t + d + 0.3)
+    }
+    filtered(v, 'bandpass', 500, 0.8, v.t, 2.2, 0.6, 180, 0.1)
+  },
+  quake(level = 1) {
+    const v = voice(level, 0, 0.5)
+    if (!v) return
+    filtered(v, 'lowpass', 120, 1, v.t, 3.4, 1.2, 60, 0.2)
+    for (let k = 0; k < 14; k++) filtered(v, 'bandpass', 1500 + Math.random() * 3000, 3, v.t + Math.random() * 3, 0.05, 0.3)
+  },
+  crack(level = 0.8, pan = 0) {
+    const v = voice(level, pan, 0.6)
+    if (!v) return
+    filtered(v, 'bandpass', 1400, 1, v.t, 0.12, 1)
+    filtered(v, 'lowpass', 300, 1, v.t + 0.02, 0.5, 0.8)
+    tone(v, 'sine', 80, v.t, 0.4, 0.6, 40, 0.003)
+  },
+  crows(level = 0.6, pan = 0) {
+    const v = voice(level, pan, 0.5)
+    if (!v) return
+    for (let k = 0; k < 7; k++) {
+      const start = v.t + k * 0.2 + Math.random() * 0.25
+      const osc = v.ctx.createOscillator(), f = v.ctx.createBiquadFilter(), g = v.ctx.createGain(), shaper = v.ctx.createWaveShaper()
+      osc.type = 'sawtooth'
+      osc.frequency.setValueAtTime(950 + Math.random() * 200, start)
+      osc.frequency.exponentialRampToValueAtTime(560, start + 0.22)
+      shaper.curve = v.b.curve
+      f.type = 'bandpass'
+      f.frequency.value = 1600
+      f.Q.value = 1.5
+      envelope(g.gain, start, 0.01, 0.35, 0.08, 0.14)
+      osc.connect(shaper).connect(f).connect(g).connect(v.gain)
+      osc.start(start)
+      osc.stop(start + 0.3)
+    }
+    filtered(v, 'bandpass', 600, 1, v.t, 1.4, 0.3)
+  },
+  bats(level = 0.6, pan = 0) {
+    const v = voice(level, pan, 0.4)
+    if (!v) return
+    for (let k = 0; k < 40; k++) tone(v, 'sine', 5500 + Math.random() * 4000, v.t + Math.random() * 1.8, 0.03, 0.12)
+    const flutter = filtered(v, 'bandpass', 900, 0.8, v.t, 2, 0.5)
+    const lfo = v.ctx.createOscillator(), depth = v.ctx.createGain()
+    lfo.frequency.value = 26
+    depth.gain.value = 0.3
+    lfo.connect(depth).connect(flutter.g.gain)
+    lfo.start(v.t)
+    lfo.stop(v.t + 2)
+  },
+  breath(level = 0.6, pan = 0) {
+    const v = voice(level, pan, 0.6)
+    if (!v) return
+    for (let k = 0; k < 2; k++) {
+      const start = v.t + k * 2.1
+      const inhale = filtered(v, 'bandpass', 500, 1.2, start, 0.9, 0.5, 900, 0.5)
+      inhale.f.Q.value = 1.2
+      filtered(v, 'bandpass', 800, 1, start + 1.1, 0.9, 0.7, 350, 0.08)
+    }
+  },
+  laugh(level = 0.3, pan = 0) {
+    const v = voice(level, pan, 0.8)
+    if (!v) return
+    for (let k = 0; k < 6; k++) {
+      const start = v.t + k * 0.13
+      tone(v, 'triangle', 1100 - k * 40 + Math.random() * 80, start, 0.1, 0.25, 900 - k * 30, 0.01)
+    }
+  },
+  thud(level = 0.8, pan = 0) {
+    const v = voice(level, pan, 0.4)
+    if (!v) return
+    tone(v, 'sine', 70, v.t, 0.3, 0.9, 38, 0.003)
+    filtered(v, 'lowpass', 400, 1, v.t, 0.2, 0.6)
+  },
+  gust(level = 0.6, pan = 0) {
+    const v = voice(level, pan, 0.6)
+    if (!v) return
+    const { f } = filtered(v, 'bandpass', 300, 0.9, v.t, 1.6, 0.9, 300, 0.4)
+    f.frequency.exponentialRampToValueAtTime(1800, v.t + 0.7)
+    f.frequency.exponentialRampToValueAtTime(260, v.t + 1.6)
+  },
+  steps(level = 0.4, pan = 0, count = 4, gap = 0.38) {
+    const v = voice(level, pan, 0.5)
+    if (!v) return
+    for (let k = 0; k < count; k++) {
+      filtered(v, 'lowpass', 700, 1, v.t + k * gap, 0.1, 0.7, 120)
+      tone(v, 'sine', 90, v.t + k * gap, 0.06, 0.2, 50, 0.002)
+    }
+  },
+  heartbeat(level = 0.6) {
+    const v = voice(level, 0, 0)
+    if (!v) return
+    tone(v, 'sine', 58, v.t, 0.14, 0.9, 40, 0.004)
+    tone(v, 'sine', 52, v.t + 0.24, 0.16, 0.7, 36, 0.004)
+  },
+  stone(level = 0.5, pan = 0) {
+    const v = voice(level, pan, 0.6)
+    if (!v) return
+    filtered(v, 'lowpass', 220, 2, v.t, 1.8, 0.8, 140, 0.3)
+    filtered(v, 'bandpass', 1200, 4, v.t, 1.6, 0.15)
+  },
+}
+
+// Persistent beds. Gains are set every frame from the scene state.
+function loops(b) {
+  if (b.loops) return b.loops
+  const { ctx } = b
+  const make = () => {
+    const g = ctx.createGain()
+    g.gain.value = 0
+    g.connect(b.out)
+    return g
+  }
+  const wind = make(), drone = make(), rotor = make(), rotorPan = ctx.createStereoPanner()
+  const send = ctx.createGain()
+  send.gain.value = 0.6
+  drone.connect(send).connect(b.convolver)
+  // Wind: noise through a slowly wandering band-pass.
+  const air = ctx.createBufferSource()
+  air.buffer = b.noise
+  air.loop = true
+  air.playbackRate.value = 0.5
+  const band = ctx.createBiquadFilter()
+  band.type = 'bandpass'
+  band.frequency.value = 450
+  band.Q.value = 0.8
+  const lfo = ctx.createOscillator(), depth = ctx.createGain()
+  lfo.frequency.value = 0.09
+  depth.gain.value = 260
+  lfo.connect(depth).connect(band.frequency)
+  air.connect(band).connect(wind)
+  // Drone: beating low tones and a faint, sour high pair.
+  const droneNodes = [[43, 'sine', 0.5], [43.6, 'sine', 0.5], [87, 'triangle', 0.18], [1231, 'sine', 0.012], [1238, 'sine', 0.012]].map(([f, type, amp]) => {
+    const osc = ctx.createOscillator(), g = ctx.createGain()
+    osc.type = type
+    osc.frequency.value = f
+    g.gain.value = amp
+    osc.connect(g).connect(drone)
+    return osc
+  })
+  const rumble = ctx.createBufferSource()
+  rumble.buffer = b.noise
+  rumble.loop = true
+  rumble.playbackRate.value = 0.25
+  const low = ctx.createBiquadFilter()
+  low.type = 'lowpass'
+  low.frequency.value = 160
+  const lowGain = ctx.createGain()
+  lowGain.gain.value = 0.35
+  rumble.connect(low).connect(lowGain).connect(drone)
+  // Rotor: chopped noise and a turbine whine.
+  const blade = ctx.createBufferSource()
+  blade.buffer = b.noise
+  blade.loop = true
+  const chop = ctx.createGain(), chopper = ctx.createOscillator(), chopDepth = ctx.createGain()
+  chop.gain.value = 0.5
+  chopper.type = 'square'
+  chopper.frequency.value = 17
+  chopDepth.gain.value = 0.5
+  chopper.connect(chopDepth).connect(chop.gain)
+  const bladeFilter = ctx.createBiquadFilter()
+  bladeFilter.type = 'lowpass'
+  bladeFilter.frequency.value = 600
+  blade.connect(bladeFilter).connect(chop).connect(rotorPan)
+  const turbine = ctx.createOscillator(), turbineGain = ctx.createGain()
+  turbine.type = 'sawtooth'
+  turbine.frequency.value = 220
+  turbineGain.gain.value = 0.03
+  turbine.connect(turbineGain).connect(rotorPan)
+  rotorPan.connect(rotor)
+  for (const node of [air, lfo, ...droneNodes, rumble, blade, chopper, turbine]) node.start()
+  b.loops = { wind, drone, rotor, rotorPan, nodes: [air, lfo, ...droneNodes, rumble, blade, chopper, turbine] }
+  return b.loops
+}
+
+// Called every frame: outside 0..1, chase 0..1, rotor level and pan.
+export function ambience({ outside = 1, inside = 0, chase = 0, rotor = 0, rotorPan = 0, heart = 0 }) {
+  const b = setup()
+  if (!b) return
+  const l = loops(b), now = b.ctx.currentTime
+  l.wind.gain.setTargetAtTime(0.16 * outside, now, 0.5)
+  l.drone.gain.setTargetAtTime(0.28 * inside + 0.1 * chase, now, 0.8)
+  l.rotor.gain.setTargetAtTime(rotor, now, 0.3)
+  l.rotorPan.pan.setTargetAtTime(clamp(rotorPan), now, 0.1)
+  b.wet.gain.setTargetAtTime(0.25 + 0.5 * inside, now, 0.5)
+  // A taiko pulse under the chase, and a heartbeat when danger is close.
+  const tempo = 0.5 - chase * 0.12
+  if (chase > 0.05 && now > b.beat) {
+    b.beat = now + tempo
+    const v = voice(0.5 * chase, 0, 0.5)
+    if (v) {
+      tone(v, 'sine', 62, v.t, 0.35, 0.9, 40, 0.003)
+      filtered(v, 'lowpass', 300, 1, v.t, 0.15, 0.4)
+    }
+  }
+  if (heart > 0.05 && now > (b.heart ?? 0)) {
+    b.heart = now + 1.05 - heart * 0.5
+    sounds.heartbeat(0.25 + heart * 0.5)
+  }
+}
+
+// Fade the beds out when leaving the match, then stop them. The next match
+// builds fresh ones.
+export function silence() {
+  const old = bus?.loops
+  if (!old) return
+  bus.loops = null
+  const now = bus.ctx.currentTime
+  for (const key of ['wind', 'drone', 'rotor']) old[key].gain.setTargetAtTime(0, now, 0.2)
+  setTimeout(() => {
+    for (const node of old.nodes) node.stop()
+    for (const key of ['wind', 'drone', 'rotor']) old[key].disconnect()
+  }, 1500)
+}

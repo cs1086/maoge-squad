@@ -14,6 +14,10 @@ export function audioStart(value) {
   if(ctx.state==='suspended') ctx.resume()
   setVolume(value)
 }
+// Zombie mode builds its own voices on the same context and volume bus.
+export function mixer() {
+  return ctx && ctx.state === 'running' ? { ctx, master, noise: noiseBuffer } : null
+}
 export function setVolume(value) {
   if(ctx) master.gain.setTargetAtTime(value*.55, ctx.currentTime, .012)
 }

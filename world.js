@@ -4,6 +4,7 @@ import { builder, graphicAtlas, canvas2d } from './world/batch.js'
 import { lighting, mountains, ground, forest, surface } from './world/landscape.js'
 import { structures } from './world/structures.js'
 import { harbor } from './world/harbor.js'
+import { buildTomb } from './world/tomb.js'
 
 const dark = 0x29313b, steel = 0x69767a, trim = 0x98a6a5, yellow = 0xffae22, silver=0xc8caca
 const v=(x,y,z)=>new T.Vector3(x,y,z)
@@ -11,6 +12,7 @@ const pair=[-1,1]
 
 export function buildWorld(scene,mapId,renderer) {
   const map=maps[mapId], ice=mapId==='nerve', coast=mapId==='peng'
+  if(map.zombie)return buildTomb(scene,map,renderer,{mobile:matchMedia('(pointer:coarse)').matches})
   const accent=ice?0xf44720:0xf98222
   let seed=12397
   const random=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296)

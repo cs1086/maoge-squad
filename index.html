@@ -46,7 +46,7 @@
         </svg>
       </h1>
       <div class="subtitle"><span></span>戰 術 射 擊<span></span></div>
-      <div class="section"><b><i data-icon="map"></i>選擇地圖</b><span></span><i data-icon="people"></i>9 <small>VS</small> 9</div>
+      <div class="section"><b><i data-icon="map"></i>選擇地圖</b><span></span><i data-icon="people"></i><span id="headcount">9 <small>VS</small> 9</span></div>
       <div class="maps">
         <button data-map="satellite" aria-pressed="true">
           <img src="assets/satellite.webp" alt="">
@@ -62,6 +62,11 @@
           <img src="assets/peng.webp" alt="">
           <span class="check"><i data-icon="check"></i></span>
           <strong>澎島</strong><small><i data-icon="anchor"></i>潛艇逃脫</small>
+        </button>
+        <button data-map="crypt" aria-pressed="false" class="wide">
+          <img src="assets/crypt.webp" alt="">
+          <span class="check"><i data-icon="check"></i></span>
+          <strong>屍王古墓</strong><small><i data-icon="skull"></i>喪屍模式　／　12 人合作逃生</small>
         </button>
       </div>
       <button class="primary" id="play"><i data-icon="fast"></i>快速開始</button>
@@ -86,6 +91,7 @@
   <canvas id="view" tabindex="-1" aria-label="第一人稱視角"></canvas>
   <div id="hud">
     <div id="scope" hidden></div>
+    <div id="dread"></div>
     <div id="damage"></div>
     <canvas id="overlay"></canvas>
     <div id="radar"><canvas width="370" height="370" id="minimap"></canvas><div id="location"></div></div>
@@ -100,6 +106,8 @@
     <div id="ammo"><div id="gun"></div><strong><span id="mag"></span><em> / </em><span id="reserve"></span></strong></div>
     <div id="hints"><kbd>Tab</kbd> 戰績　<kbd>Esc</kbd> 選單</div>
     <div id="belt"></div>
+    <div id="infection" hidden><b>屍毒發作</b><span></span></div>
+    <div id="omen" hidden></div>
     <div id="blind"></div>
     <div id="scoreboard" hidden></div>
     <div id="mouseTip" hidden>點擊畫面控制視角</div>
