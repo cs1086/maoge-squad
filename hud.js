@@ -1,23 +1,30 @@
 import {Vector3} from 'three'
 import {maps} from './maps.js'
+import {inChamber} from './crypt.js'
 import {WEAPONS,eyeHeight,SLOTS} from './shared.js'
-import {$,mapNames,weaponArt,icon,safeText,isGun,classes} from './ui.js'
+import {$,mapNames,modeNames,weaponArt,icon,safeText,isGun,classes,branded,drawCrosshair,crosshairColors} from './ui.js'
 import {cue} from './audio.js'
 
 const colors={red:'#ff7461',blue:'#62c5ff'}
 const teamName={red:'攻方',blue:'守方'}
-// 喪屍模式: raiders against the undead.
-const crypt={red:'#ffcf7a',blue:'#a4e05a'}
+// 喪屍模式: raiders against the undead. Bone for the living, jade for the dead.
+const crypt={red:'#eadcb8',blue:'#79d9a8'}
 const roleName={human:'倖存者',bitten:'已感染',zombie:'殭屍',escaped:'已逃脫',king:'殭屍王'}
-const stageName={explore:'探索古墓',rising:'屍王甦醒',escape:'直升機抵達中',board:'直升機已降落'}
+const stageName={bell:'敲響古鐘',arrival:'大師駕到',explore:'探索古墓',rising:'屍王甦醒',fight:'殊死戰',escape:'直升機抵達中',board:'直升機已降落'}
+const asleep=stage=>stage==='bell'||stage==='arrival'||stage==='explore'
 const maxHp={king:2400,ghoul:200,zombie:300}
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
 const timeText=n=>[Math.floor(n/60),n%60].map(v=>String(v).padStart(2,'0')).join(':')
+const two=n=>String(n).padStart(2,'0')
+const ALLY='#5fe6c8', OBJECTIVE='#ffc23d', HOT='#ff5a3c'
+const CJK='"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif'
 function text(el,value){
   if(el.textContent!==String(value))el.textContent=value
 }
+// Markup last written to each element, so unchanged frames skip the DOM.
+const written=new WeakMap()
 function html(el,value){
-  if(el.dataset.cache!==value){el.innerHTML=value;el.dataset.cache=value}
+  if(written.get(el)!==value){el.innerHTML=value;written.set(el,value)}
 }
 function tasks(state,map){
   if(state.winner)return []
@@ -43,128 +50,178 @@ function prompt(s,p,map) {
 }
 const living=p=>p.role==='human'||p.role==='bitten'
 function graveTasks(s,p,map){
-  const z=s.zombie
+  const z=s.zombie,spec=map.zombie
   if(s.winner||!z||!living(p))return []
+  if(z.stage==='bell')return [{x:spec.bell.x,y:spec.bell.y-.6,z:spec.bell.z,label:'鐘'}]
+  if(z.stage==='explore'&&z.seal==='none')return [{x:0,y:map.bottom,z:-51,label:'室'}]
   if(z.stage==='explore'&&!z.treasure.carrier)return [{x:z.treasure.x,y:z.treasure.y,z:z.treasure.z,label:'珠'}]
-  if(z.stage==='escape'||z.stage==='board')return [{x:map.zombie.heli.x,y:0,z:map.zombie.heli.z,label:'H'}]
+  if(z.stage==='fight'&&inChamber(map,p)){
+    // Knocking down the undead monk breaks his seal.
+    const monk=s.players.find(q=>q.kind==='monk'&&q.role==='zombie'&&q.hp>0)
+    return monk?[{x:monk.x,y:monk.y+1.4,z:monk.z,label:'僧'}]:[]
+  }
+  if(z.stage==='escape'||z.stage==='board')return [{x:spec.heli.x,y:0,z:spec.heli.z,label:'H'}]
   return []
 }
-function graveMission(s,p){
+function graveMission(s,p,map){
   const z=s.zombie
-  if(s.phase==='warmup')return '整裝待發　即將進入古墓'
+  if(s.phase==='warmup')return '整裝待發　古墓大門深鎖'
   if(p.role==='escaped')return '你已登上直升機，等待起飛'
   if(p.role==='bitten')return '你被咬了……屍毒正在蔓延'
-  if(p.role==='zombie')return z.stage==='rising'?'屍王甦醒，群屍出棺':'追上倖存者，咬住他們'
-  if(z.stage==='explore')return '深入地下墓室，奪取主墓室的夜明珠'
-  if(z.stage==='rising')return '屍王甦醒了！快逃出古墓！'
+  const inside=inChamber(map,p)
+  if(p.role==='zombie'){
+    if(z.stage==='rising')return '屍王甦醒，群屍出棺'
+    return z.stage==='fight'?'封印未破，咬住困在主墓室的人':'追上倖存者，咬住他們'
+  }
+  if(z.stage==='bell')return '射擊古樹上的大鈴鐺'
+  if(z.stage==='arrival')return '三位大師駕到'
+  if(z.stage==='explore'){
+    if(z.seal==='none')return z.rite==='charge'?'跟著大師們進入主墓室':inside?'待在主墓室，大師正在佈陣':'大師要封印主墓室了，快進去！'
+    if(z.seal==='chant')return '金光封印中……'
+    return inside?'趁大師不注意，奪取夜明珠':'主墓室已被封印'
+  }
+  if(z.stage==='rising')return inside?'屍王噴出屍毒……大師們不對勁！':'屍王甦醒了！'
+  if(z.stage==='fight')return inside?'擊倒屍變的老和尚，破除封印！':'封印未破，主墓室裡殺聲震天'
   if(z.stage==='escape')return z.treasure.carrier===p.id?'帶著夜明珠逃往直升機':'逃出古墓，前往直升機降落點'
   return '直升機已降落！快登機！'
 }
 function gravePrompt(s,p){
   if(s.phase!=='live'||p.role!=='human')return ''
-  const t=s.zombie.treasure
-  if(t.carrier)return ''
+  const z=s.zombie,t=z.treasure
+  // The masters keep everyone from the pearl until their seal is up.
+  if(t.carrier||z.stage==='explore'&&z.seal!=='up'||asleep(z.stage)&&z.stage!=='explore'||z.stage==='rising')return ''
   const near=dist(p,t)<=(t.home?1.9:1.4)&&Math.abs(p.y-(t.home?t.y-1.1:t.y-.25))<1
   return near?(t.home?'取得夜明珠':'撿起夜明珠'):''
 }
+const roomLabel=room=>room.mode==='practice'?'單人練習':'房號 '+safeText(room.code)
 function table(state,me,room,latency) {
   const teamPanel=team=>{
     const list=state.players.filter(p=>p.team===team).sort((a,b)=>b.kills-a.kills)
     const rows=list.map(p=>'<div class="row'+(p.id===me.id?' me':'')+(p.hp?'':' dead')+'"><span>'+
       (p.bot?'<small>AI</small>':'')+safeText(p.name)+'</span><span>'+(p.hp||'—')+'</span><span>'+p.kills+'</span><span>'+p.deaths+'</span></div>')
-    return '<section style="--sidecolor:'+colors[team]+'"><div class="row label"><span>'+teamName[team]+'　'+state.score[team]+'</span><span>HP</span><span>擊殺</span><span>陣亡</span></div>'+rows.join('')+'</section>'
+    return '<section style="--sidecolor:'+colors[team]+'"><header><b>'+teamName[team]+'</b><em>'+state.score[team]+'</em><small>存活 '+list.filter(p=>p.hp).length+' / '+list.length+'</small></header>'+
+      '<div class="row label"><span>隊員</span><span>HP</span><span>擊殺</span><span>陣亡</span></div>'+rows.join('')+'</section>'
   }
-  const practice=room.mode==='practice'
-  const label=practice?'單人練習':'房號 '+safeText(room.code)
-  const population=practice?'AI 對戰':state.players.filter(p=>!p.bot).length+' / 18 人　'+latency+' ms'
-  return '<div class="roomline">'+mapNames[room.map]+'　／　先奪 5 回合　／　'+label+'<span>'+population+'</span></div><div class="squads">'+teamPanel('red')+teamPanel('blue')+'</div>'
+  const population=room.mode==='practice'?'AI 對戰':state.players.filter(p=>!p.bot).length+' / 18 人　'+latency+' ms'
+  return '<div class="roomline"><b>'+mapNames[room.map]+'</b><span>'+modeNames[room.map]+'　／　先奪 5 回合　／　'+roomLabel(room)+'</span><em>'+population+'</em></div><div class="squads">'+teamPanel('red')+teamPanel('blue')+'</div>'
 }
 function graveTable(state,me,room,latency) {
   const status={human:'倖存',bitten:'感染中',zombie:'屍變',escaped:'已逃脫'}
   const crew=state.players.filter(p=>p.kind==='raider')
     .sort((a,b)=>b.escapes-a.escapes||b.downs-a.downs||b.bites-a.bites)
   const rows=crew.map(p=>'<div class="row'+(p.id===me.id?' me':'')+(p.role==='zombie'?' dead':'')+'"><span>'+
-    (p.bot?'<small>AI</small>':'')+safeText(p.name)+'</span><span>'+status[p.role]+'</span><span>'+p.bites+'</span><span>'+p.downs+'</span><span>'+p.escapes+'</span></div>')
-  const practice=room.mode==='practice'
-  const label=practice?'單人練習':'房號 '+safeText(room.code)
-  const population=(practice?'AI 補位':crew.filter(p=>!p.bot).length+' / 12 人　'+latency+' ms')
-  return '<div class="roomline">'+mapNames[room.map]+'　／　喪屍模式　／　'+label+'<span>'+population+'</span></div>'+
-    '<section class="crew" style="--sidecolor:'+crypt.red+'"><div class="row label"><span>盜墓隊　逃脫 '+state.score.red+'　／　屍變 '+state.score.blue+
-    '</span><span>狀態</span><span>咬人</span><span>擊倒</span><span>逃脫</span></div>'+rows.join('')+'</section>'
+    (p.bot?'<small>AI</small>':'')+safeText(p.name)+'</span><span class="st '+p.role+'">'+status[p.role]+'</span><span>'+p.bites+'</span><span>'+p.downs+'</span><span>'+p.escapes+'</span></div>')
+  const population=(room.mode==='practice'?'AI 補位':crew.filter(p=>!p.bot).length+' / 12 人　'+latency+' ms')
+  return '<div class="roomline"><b>'+mapNames[room.map]+'</b><span>喪屍模式　／　'+roomLabel(room)+'</span><em>'+population+'</em></div>'+
+    '<section class="crew" style="--sidecolor:'+crypt.red+'"><header><b>盜墓隊</b><small>逃脫 '+state.score.red+'　／　屍變 '+state.score.blue+'</small></header>'+
+    '<div class="row label"><span>隊員</span><span>狀態</span><span>咬人</span><span>擊倒</span><span>逃脫</span></div>'+rows.join('')+'</section>'
 }
 function radar(map){
   const ctx=$('minimap').getContext('2d')
   const scale=330/map.depth,base=document.createElement('canvas')
   base.width=base.height=370
   const bg=base.getContext('2d')
+  const zombie=!!map.zombie
   bg.translate(185,185)
   bg.scale(scale,scale)
-  bg.fillStyle='#1f292bc2'
-  bg.strokeStyle='#ffffff6e'
-  bg.lineWidth=.32
+  bg.fillStyle=zombie?'#1b1a15c4':'#18242ac4'
   bg.fillRect(-map.width/2,-map.depth/2,map.width,map.depth)
-  bg.strokeRect(-map.width/2,-map.depth/2,map.width,map.depth)
-  const zombie=!!map.zombie
+  bg.strokeStyle='#ffffff0d'
+  bg.lineWidth=.2
+  for(let x=-map.width/2+8;x<map.width/2;x+=8){bg.beginPath();bg.moveTo(x,-map.depth/2);bg.lineTo(x,map.depth/2);bg.stroke()}
+  for(let z=-map.depth/2+8;z<map.depth/2;z+=8){bg.beginPath();bg.moveTo(-map.width/2,z);bg.lineTo(map.width/2,z);bg.stroke()}
   if(map.cells){
     // Carved maps: the walkable cells form the plan; tomb rooms are darker stone.
     const {w,d,x0,z0,floor}=map.cells
     for(let j=0;j<d;j++)for(let i=0;i<w;i++){
       const f=floor[j*w+i]
       if(Number.isNaN(f))continue
-      bg.fillStyle=f<-.1?'#59615f':'#33443a'
+      bg.fillStyle=f<-.1?'#565a52':'#2e3d31'
       bg.fillRect(x0+i-.03,z0+j-.03,1.06,1.06)
     }
   }
   for(const b of map.boxes){
     if(map.cells&&['rock','ceiling','earth','step'].includes(b.kind))continue
-    bg.fillStyle=b.h>3?'#a6b2b7':'#707f86'
+    bg.fillStyle=b.h>3?'#9aa8ae':'#64737a'
     bg.fillRect(b.x-b.w/2,b.z-b.d/2,b.w,b.d)
   }
+  bg.strokeStyle='#ffffff59'
+  bg.lineWidth=.35
+  bg.strokeRect(-map.width/2,-map.depth/2,map.width,map.depth)
+  // The moving parts are drawn once into sprites: the view cone with the
+  // player arrow, and a chip per objective label and colour. A frame is then a
+  // few drawImage calls rather than paths, strokes, a gradient and text.
+  const arrow=document.createElement('canvas')
+  arrow.width=arrow.height=140
+  const a=arrow.getContext('2d')
+  a.translate(70,70)
+  const cone=a.createRadialGradient(0,0,4,0,0,66)
+  cone.addColorStop(0,'#ffffff66')
+  cone.addColorStop(1,'#ffffff00')
+  a.beginPath()
+  a.moveTo(0,0)
+  a.arc(0,0,66,-2.3,-.84)
+  a.closePath()
+  a.fillStyle=cone
+  a.fill()
+  a.beginPath()
+  a.moveTo(0,-17);a.lineTo(-12,12);a.lineTo(0,6);a.lineTo(12,12);a.closePath()
+  a.lineJoin='round'
+  a.fillStyle='#fff'
+  a.strokeStyle='#071016'
+  a.lineWidth=3
+  a.fill();a.stroke()
+  const chips=new Map(), chipFont='700 20px Raj,'+CJK
+  function chip(label,color){
+    const key=label+color
+    let c=chips.get(key)
+    if(c)return c
+    c=document.createElement('canvas')
+    c.width=c.height=40
+    const g=c.getContext('2d')
+    g.translate(20,20)
+    g.beginPath()
+    g.moveTo(0,-16);g.lineTo(16,0);g.lineTo(0,16);g.lineTo(-16,0);g.closePath()
+    g.fillStyle=color
+    g.fill()
+    g.lineJoin='round'
+    g.lineWidth=3
+    g.strokeStyle='#0a0d10'
+    g.stroke()
+    g.font=chipFont
+    g.textAlign='center'
+    g.textBaseline='middle'
+    g.fillStyle='#14191e'
+    g.fillText(label,0,1)
+    // Keep it only once the face has loaded, or the fallback sticks.
+    if(document.fonts.check(chipFont,label))chips.set(key,c)
+    return c
+  }
   return (state,p,yaw,objectives)=>{
+    ctx.setTransform(1,0,0,1,0,0)
     ctx.clearRect(0,0,370,370)
     ctx.drawImage(base,0,0)
-    ctx.save()
-    ctx.translate(185,185)
-    ctx.lineWidth=2
-    ctx.textAlign='center'
-    ctx.textBaseline='middle'
-    ctx.font='900 23px Raj,sans-serif'
     for(const point of objectives){
-      ctx.fillStyle=state.bomb?'#ff6846':'#ffca4a'
-      const x=point.x*scale,y=point.z*scale
-      ctx.beginPath()
-      ctx.arc(x,y,16,0,Math.PI*2)
-      ctx.fill()
-      ctx.fillStyle='#14191e'
-      ctx.fillText(point.label[0],x,y+2)
+      const label=point.label[0]
+      ctx.drawImage(chip(label,state.bomb||point.label==='僧'?HOT:OBJECTIVE),Math.round(165+point.x*scale),Math.round(165+point.z*scale))
     }
-    ctx.strokeStyle='#09212b'
     // The dead smell the living. Raiders only see each other.
     const hunter=zombie&&p.role==='zombie'
+    ctx.beginPath()
     for(const other of state.players){
       if(other.id===p.id)continue
       if(zombie?!living(other):other.team!==p.team||!other.hp)continue
-      ctx.fillStyle=hunter?'#ff5a4a':'#60e6cb'
-      ctx.beginPath()
-      ctx.arc(other.x*scale,other.z*scale,6.5,0,Math.PI*2)
-      ctx.fill();ctx.stroke()
+      const x=185+other.x*scale,y=185+other.z*scale
+      ctx.moveTo(x+7,y)
+      ctx.arc(x,y,7,0,Math.PI*2)
     }
-    ctx.translate(p.x*scale,p.z*scale)
-    ctx.rotate(-yaw)
-    ctx.beginPath()
-    ctx.moveTo(0,0)
-    ctx.arc(0,0,57,-2.29,-.85)
-    ctx.fillStyle='#fffff64d'
-    ctx.fill()
-    ctx.beginPath()
-    ctx.moveTo(0,-16)
-    ctx.lineTo(-11,11)
-    ctx.lineTo(0,6)
-    ctx.lineTo(11,11)
-    ctx.closePath()
-    ctx.fillStyle='#fff'
+    ctx.fillStyle=hunter?'#ff5a4a':zombie?'#e9dcb9':ALLY
+    ctx.strokeStyle='#071016'
+    ctx.lineWidth=2.5
     ctx.fill();ctx.stroke()
-    ctx.restore()
+    const cos=Math.cos(yaw),sin=Math.sin(yaw)
+    ctx.setTransform(cos,-sin,sin,cos,185+p.x*scale,185+p.z*scale)
+    ctx.drawImage(arrow,-70,-70)
   }
 }
 // Film grain for the tomb.
@@ -181,191 +238,389 @@ function grain(){
   return 'url('+c.toDataURL()+')'
 }
 
-export function hud(room){
+export function hud(room,profile={}){
   const map=maps[room.map], drawRadar=radar(map), zombie=!!map.zombie
   const canvas=$('overlay'),ctx=canvas.getContext('2d'), screen=new Vector3()
   const touch=matchMedia('(pointer:coarse)').matches
-  const feed=[]
-  const belt=$('belt')
+  const el={}
+  for(const id of ['hud','red','blue','round','timer','mission','team','hp','life','infection','spectate','outcome','scoreboard','gun','mag','ammo','reserve','blind','activity','damage','frag','scope','feed','omen','fps','location','belt'])el[id]=$(id)
+  const root=el.hud, hpBar=el.life.querySelector('.bar b'), countdown=el.infection.querySelector('span')
+  const banner={kicker:el.outcome.querySelector('small'),title:el.outcome.querySelector('b'),line:el.outcome.querySelector('span')}
+  const act={label:el.activity.querySelector('b'),fill:el.activity.querySelector('span')}
+  const feed=[], threats=new Map(), stamps=new Map()
+  const belt=el.belt
   belt.innerHTML=Object.entries(SLOTS).map(([n,key])=>'<button aria-label="'+classes[key]+'" data-slot="'+n+'" data-weapon="'+key+'"><b>'+n+'</b>'+weaponArt(key)+'<span>'+classes[key]+'</span></button>').join('')
   const slots=Array.from(belt.children)
-  let hit=0,crit=false,hurt=0,kick=0,frag=0,phase,seconds,previous,stage,omenUntil=0
-  text($('location'),mapNames[room.map]+'　'+room.code)
-  $('feed').replaceChildren()
-  const root=$('hud')
+  let hit=0,hitKind='hit',hurt=0,kick=0,frag=0,phase,seconds,previous,stage,seal,omenUntil=0
+  let dpr=1,low=false,beat=0,scoped=false,hurtShown=-1,fragShown=null,boardShown=null,frames=0,fpsAt=0,fpsOn=null
+  html(el.location,'<b>'+mapNames[room.map]+'</b><span>'+safeText(room.code)+'</span>')
+  el.feed.replaceChildren()
   root.classList.toggle('crypt',zombie)
+  root.classList.remove('low','undead')
   if(zombie)root.style.setProperty('--grain',grain())
   const colorOf=team=>(zombie?crypt:colors)[team]
-  function omen(message){
-    const el=$('omen')
-    el.hidden=false
-    el.textContent=message
+  const restart=node=>{node.style.animation='none';void node.offsetWidth;node.style.animation=''}
+  function omen(message,tone){
+    const node=el.omen
+    node.hidden=false
+    node.textContent=message
+    node.dataset.tone=tone
     // Restart the animation for every new message.
-    el.style.animation='none'
-    void el.offsetWidth
-    el.style.animation=''
+    restart(node)
     omenUntil=performance.now()+3600
   }
+  function setBanner(kicker,title,count,line,tone){
+    text(banner.kicker,kicker)
+    html(banner.title,title+(count===''?'':'<em>'+two(count)+'</em>'))
+    banner.title.classList.toggle('cjk',!branded(title))
+    text(banner.line,line)
+    if(el.outcome.dataset.tone!==tone)el.outcome.dataset.tone=tone
+  }
   function resize(){
-    canvas.width=innerWidth
-    canvas.height=innerHeight
+    // Draw the overlay at device resolution so the crosshair stays crisp.
+    dpr=Math.min(2,devicePixelRatio||1)
+    canvas.width=Math.round(innerWidth*dpr)
+    canvas.height=Math.round(innerHeight*dpr)
+    stamps.clear()
   }
   function shot(e,attacker,s){
     const now=performance.now()
     if(e.id===room.id){
       kick=now+110
       if(e.hit){
-        hit=now+170
-        crit=e.kill
+        hitKind=e.kill?'kill':e.head?'head':'hit'
+        hit=now+(e.kill?320:180)
         cue(e.kill?'kill':'hit')
       }
     }
-    if(e.hit===room.id)hurt=now+480
+    if(e.hit===room.id){
+      hurt=now+480
+      // Remember where the shot came from; the arc turns with the view.
+      if(attacker&&attacker.id!==room.id)threats.set(attacker.id,{x:attacker.x,z:attacker.z,at:now})
+    }
     if(!e.kill)return
     const victim=s.players.find(p=>p.id===e.hit)
     if(!victim)return
     if(e.id===room.id){
       frag=now+1900
-      const verb=zombie?(e.weapon==='claw'?'咬傷':'擊倒'):e.head?'爆頭擊殺':'擊殺'
-      text($('frag'),verb+'　'+victim.name)
+      const bite=zombie&&e.weapon==='claw'
+      const verb=zombie?(bite?'咬傷':'擊倒'):e.head?'爆頭擊殺':'擊殺'
+      html(el.frag,'<i>'+icon(bite?'skull':'target')+'</i><b>'+verb+'</b><span>'+safeText(victim.name)+'</span>')
+      el.frag.classList.toggle('head',!!e.head&&!zombie)
+      restart(el.frag)
     }
     const line=document.createElement('div')
+    if(e.id===room.id)line.className='mine'
+    else if(victim.id===room.id)line.className='died'
     line.innerHTML='<span style="color:'+colorOf(attacker.team)+'">'+safeText(attacker.name)+'</span>'+weaponArt(e.weapon)+(e.head?icon('target'):'')+'<span style="color:'+colorOf(victim.team)+'">'+safeText(victim.name)+'</span>'
-    $('feed').append(line)
-    feed.push({line,expires:now+4300})
+    el.feed.append(line)
+    feed.push({line,expires:now+4300,out:false})
     if(feed.length>5)feed.shift().line.remove()
   }
-  function markers(s,p,camera,objectives,aim){
-    const w=canvas.width,h=canvas.height
-    const draw=(o,y,ally)=>{
-      if(dist(o,p)<1.5||o.carrier===p.id)return
-      screen.set(o.x,y,o.z).project(camera)
-      if(screen.z>1||screen.z<0||Math.abs(screen.x)>.97||Math.abs(screen.y)>.91)return
-      const x=(1+screen.x)*w*.5,top=(1-screen.y)*h*.5
-      const center=Math.hypot(x-w/2,top-h/2)
-      if(center<40&&aim>.5)return
-      ctx.save()
-      ctx.translate(x,top)
-      ctx.textAlign='center'
-      ctx.shadowColor='#000'
-      ctx.shadowBlur=4
-      ctx.font='700 '+(touch?11:14)+'px Raj, sans-serif'
-      if(ally){
-        ctx.fillStyle='#7fffe0'
-        if(dist(o,p)<21)ctx.fillText(o.name,0,-12)
-        ctx.beginPath()
-        ctx.moveTo(-5,-6);ctx.lineTo(5,-6);ctx.lineTo(0,0);ctx.fill()
-      }else{
-        ctx.globalAlpha=(center<45?.32:.92)*(1-aim*.7)
-        ctx.lineWidth=1.6
-        ctx.strokeStyle=s.bomb?'#ff7557':'#ffcb55'
-        ctx.fillStyle='#0b1117c2'
-        ctx.rotate(Math.PI/4)
-        ctx.fillRect(-12,-12,24,24)
-        ctx.strokeRect(-12,-12,24,24)
-        ctx.rotate(-Math.PI/4)
-        ctx.fillStyle=ctx.strokeStyle
-        ctx.font=o.label.length>1?'bold 11px sans-serif':'bold 17px Raj'
-        ctx.fillText(o.label,0,5)
-        ctx.fillStyle='white'
-        ctx.font='bold 13px Raj'
-        ctx.fillText(Math.round(dist(o,p))+' m',0,31)
-      }
-      ctx.restore()
+  // Labels are drawn once into small detached canvases and blitted after.
+  // Text drawn on a canvas in the page (and any ctx.font) flushes pending
+  // style work mid-frame; a detached canvas never does, and drawImage is cheap.
+  function stamp(label,size,fill,halo){
+    const key=label+'|'+size+'|'+fill+'|'+(halo||'')
+    let mark=stamps.get(key)
+    if(mark)return mark
+    const font='700 '+size+'px Raj,'+CJK, c=document.createElement('canvas'), g=c.getContext('2d')
+    g.font=font
+    const pad=halo?3:1, w=Math.ceil(g.measureText(label).width)+pad*2+2, h=Math.ceil(size*1.4)+pad*2
+    c.width=Math.ceil(w*dpr)
+    c.height=Math.ceil(h*dpr)
+    g.scale(dpr,dpr)
+    g.font=font
+    g.textAlign='center'
+    g.textBaseline='middle'
+    g.lineJoin='round'
+    if(halo){g.lineWidth=3;g.strokeStyle=halo;g.strokeText(label,w/2,h/2)}
+    g.fillStyle=fill
+    g.fillText(label,w/2,h/2)
+    mark={c,w:c.width/dpr,h:c.height/dpr}
+    // Keep it only once the face has loaded, or the fallback sticks.
+    if(document.fonts.check(font,label)){
+      if(stamps.size>320)stamps.clear()
+      stamps.set(key,mark)
     }
-    if(aim<.85)for(const other of s.players){
+    return mark
+  }
+  // Centred on x,y and snapped to device pixels so the text stays sharp.
+  function blit(mark,x,y){
+    ctx.drawImage(mark.c,Math.round((x-mark.w/2)*dpr)/dpr,Math.round((y-mark.h/2)*dpr)/dpr,mark.w,mark.h)
+  }
+  function diamond(x,y,r){
+    ctx.beginPath()
+    ctx.moveTo(x,y-r);ctx.lineTo(x+r,y);ctx.lineTo(x,y+r);ctx.lineTo(x-r,y);ctx.closePath()
+  }
+  // Allies: a chevron each, names only where they do not collide. The ones
+  // nearest the crosshair are named first, so aiming at a teammate shows who.
+  function allies(s,p,camera,aim,w,h){
+    if(aim>=.85)return
+    const tags=[]
+    for(const other of s.players){
       if(other.id===p.id||other.team!==p.team||!other.hp)continue
       if(zombie&&(other.kind!=='raider'||!living(other)||!living(p)))continue
-      draw(other,other.y+eyeHeight(other)+.53,true)
+      const d=dist(other,p)
+      if(d<1.5)continue
+      screen.set(other.x,other.y+eyeHeight(other)+.5,other.z).project(camera)
+      if(screen.z>1||screen.z<0||Math.abs(screen.x)>.98||Math.abs(screen.y)>.95)continue
+      const x=(1+screen.x)*w*.5,y=(1-screen.y)*h*.5
+      tags.push({x,y,d,name:other.name,rank:Math.hypot(x-w/2,y-h/2)+d*6})
     }
-    for(const point of objectives){
+    if(!tags.length)return
+    tags.sort((a,b)=>a.rank-b.rank)
+    const fade=1-aim*.8
+    ctx.lineJoin='round'
+    ctx.fillStyle=zombie?crypt.red:ALLY
+    ctx.strokeStyle='#000000a0'
+    ctx.lineWidth=1.5
+    for(const t of tags){
+      const k=Math.max(.6,Math.min(1,1.2-t.d/45))
+      ctx.globalAlpha=fade*(t.d>40?.6:.95)
+      ctx.beginPath()
+      ctx.moveTo(t.x-5*k,t.y-7*k);ctx.lineTo(t.x+5*k,t.y-7*k);ctx.lineTo(t.x,t.y);ctx.closePath()
+      ctx.stroke();ctx.fill()
+    }
+    const placed=[], size=touch?11:13, tint=zombie?crypt.red:ALLY
+    for(const t of tags){
+      if(placed.length>=5)break
+      const close=t.rank-t.d*6<70
+      if(t.d>24&&!close)continue
+      const mark=stamp(t.name,size,tint,'#000000a0'), half=mark.w/2
+      const y=t.y-11-size*.36
+      const r={x0:t.x-half,x1:t.x+half,y0:y-size*.62,y1:y+size*.62}
+      if(placed.some(q=>r.x0<q.x1&&r.x1>q.x0&&r.y0<q.y1&&r.y1>q.y0))continue
+      placed.push(r)
+      ctx.globalAlpha=fade*(close?1:.88)
+      blit(mark,t.x,y)
+    }
+    ctx.globalAlpha=1
+  }
+  // Objectives: a diamond in the world, or a pointer on the screen edge.
+  const toCamera=new Vector3()
+  function objectives(s,p,camera,list,aim,w,h,now){
+    ctx.lineJoin='round'
+    const pins=[], ring=Math.min(w,h)*.34
+    for(const point of list){
       // From the lab, the sample and extraction zone line up on the same
       // bearing. Keep the exit on the radar until the sample is picked up.
       if(point===map.exit&&!s.sample?.carrier)continue
-      draw(point,(point.y??0)+Math.min(4,1.1+dist(point,p)*.075),false)
-    }
-  }
-  function reticle(now,p,aim,moving){
-    const zoom=p.weapon==='sniper'&&aim>.8
-    $('scope').hidden=!zoom
-    ctx.save()
-    ctx.translate(canvas.width/2,canvas.height/2)
-    ctx.shadowColor='black'
-    ctx.shadowBlur=3
-    function cross(gap,length,color,width){
-      ctx.strokeStyle=color
-      ctx.lineWidth=width
-      ctx.beginPath()
-      for(let i=0;i<4;i++){
-        ctx.moveTo(gap,0);ctx.lineTo(gap+length,0)
-        ctx.rotate(Math.PI*.5)
+      const d=dist(point,p)
+      if(d<1.5||point.carrier===p.id)continue
+      const y=(point.y??0)+Math.min(4,1.1+d*.075)
+      screen.set(point.x,y,point.z).project(camera)
+      const color=s.bomb||point.label==='僧'?HOT:OBJECTIVE
+      const visible=screen.z<1&&screen.z>0&&Math.abs(screen.x)<.94&&Math.abs(screen.y)<.9
+      if(visible){
+        // Keep the marker clear of the score bar and the bottom panels.
+        const x=(1+screen.x)*w*.5,top=Math.max(touch?58:96,Math.min(h-(touch?118:150),(1-screen.y)*h*.5))
+        const center=Math.hypot(x-w/2,top-h/2)
+        if(center<40&&aim>.5)continue
+        ctx.globalAlpha=(center<45?.32:.94)*(1-aim*.7)
+        if(s.bomb){
+          // The planted bomb pulses.
+          const t=(now%1000)/1000
+          ctx.globalAlpha*=1-t
+          ctx.strokeStyle=HOT
+          ctx.lineWidth=2
+          diamond(x,top,14+t*12)
+          ctx.stroke()
+          ctx.globalAlpha=(center<45?.32:.94)*(1-aim*.7)
+        }
+        diamond(x,top,13)
+        ctx.fillStyle='#0a0f14d0'
+        ctx.fill()
+        ctx.lineWidth=1.8
+        ctx.strokeStyle=color
+        ctx.stroke()
+        blit(stamp(point.label,point.label.length>1?10:15,color),x,top+1)
+        blit(stamp(Math.round(d)+' m',12,'#fff','#000000b3'),x,top+27)
+        continue
       }
+      // Off screen: point from the centre toward it, clamped inside the HUD frame.
+      toCamera.set(point.x,y,point.z).applyMatrix4(camera.matrixWorldInverse)
+      const left=touch?84:64,right=touch?84:64,top=touch?70:104,bottom=touch?h*.46:150
+      let ang,x,yy
+      const back=toCamera.z>0?toCamera.z/Math.hypot(toCamera.x,toCamera.z):0
+      if(touch){
+        // Phones: orbit the crosshair, clear of the thumbs and the top bar.
+        // Anything behind sits low on the ring, on the side to turn toward.
+        ang=toCamera.z>0?Math.atan2(.25+.55*back,toCamera.x<0?-1:1):Math.atan2(-toCamera.y,toCamera.x)
+        x=w/2+Math.cos(ang)*ring;yy=Math.max(top+12,h/2+Math.sin(ang)*ring)
+      }else if(toCamera.z>0){
+        // Behind the camera: pin to the side to turn toward, lower the more
+        // directly behind it is, so the arrow reads as "turn this way".
+        ang=toCamera.x<0?Math.PI:0
+        x=toCamera.x<0?left:w-right
+        yy=h/2+(.12+.7*back)*Math.max(0,h/2-bottom)
+      }else{
+        ang=Math.atan2(-toCamera.y,toCamera.x)
+        const cs=Math.cos(ang),sn=Math.sin(ang)
+        const tx=cs>0?(w-right-w/2)/cs:cs<0?(left-w/2)/cs:Infinity
+        const ty=sn>0?(h-bottom-h/2)/sn:sn<0?(top-h/2)/sn:Infinity
+        const k=Math.max(0,Math.min(tx,ty))
+        x=w/2+cs*k;yy=h/2+sn*k
+      }
+      // Two sites on one bearing would stack: step the later pointer along,
+      // up the ring on phones, away from the middle on the screen edge.
+      for(let i=0;i<4&&pins.some(q=>Math.hypot(q.x-x,q.y-yy)<40);i++){
+        if(touch){ang+=Math.cos(ang)>=0?-.32:.32;x=w/2+Math.cos(ang)*ring;yy=Math.max(top+12,h/2+Math.sin(ang)*ring)}
+        else yy+=yy>h/2?-44:44
+      }
+      pins.push({x,y:yy})
+      ctx.globalAlpha=.9*(1-aim*.6)
+      diamond(x,yy,10)
+      ctx.fillStyle='#0a0f14d9'
+      ctx.fill()
+      ctx.lineWidth=1.6
+      ctx.strokeStyle=color
+      ctx.stroke()
+      blit(stamp(point.label.length>1?point.label[0]:point.label,point.label.length>1?8:12,color),x,yy+1)
+      ctx.fillStyle=color
+      ctx.save()
+      ctx.translate(x,yy)
+      ctx.rotate(ang)
+      ctx.beginPath()
+      ctx.moveTo(22,0);ctx.lineTo(15,-5);ctx.lineTo(15,5);ctx.closePath()
+      ctx.fill()
+      ctx.restore()
+      const below=touch?(Math.sin(ang)<-.3?22:-20):Math.sin(ang)<-.5?-22:22
+      blit(stamp(Math.round(d)+' m',12,'#fff','#000000b3'),x,yy+below)
+    }
+    ctx.globalAlpha=1
+  }
+  function reticle(now,p,aim,moving,w,h){
+    const zoom=p.weapon==='sniper'&&aim>.8
+    if(scoped!==zoom){el.scope.hidden=!zoom;scoped=zoom}
+    ctx.save()
+    ctx.translate(w/2,h/2)
+    if(zoom){
+      ctx.strokeStyle='#151619'
+      ctx.lineWidth=1
+      ctx.beginPath()
+      ctx.moveTo(-w,0);ctx.lineTo(-3,0);ctx.moveTo(3,0);ctx.lineTo(w,0)
+      ctx.moveTo(0,-h);ctx.lineTo(0,-3);ctx.moveTo(0,3);ctx.lineTo(0,h)
       ctx.stroke()
     }
-    if(zoom)cross(3,innerHeight,'#151619',1)
     const sighted=!zombie||p.role==='human'||p.role==='bitten'
-    if(p.hp&&!p.reload&&aim<.85&&sighted){
+    const style=profile.crosshair||'cross'
+    const color=profile.crosshairColor||crosshairColors[0]
+    const drawn=p.hp&&!p.reload&&aim<.85&&sighted
+    if(drawn){
       const gap=4+moving*4+Math.max(0,kick-now)*.06+(p.weapon==='sniper'?8:0)
-      cross(gap,7,'#0009',3)
-      cross(gap,7,'#eeffeb',1.75)
+      drawCrosshair(ctx,style,color,gap)
     }
-    if(p.hp&&p.role!=='escaped'){
-      ctx.fillStyle=aim>.8||p.role==='zombie'?'#ff3525':'#fff'
+    if(p.hp&&p.role!=='escaped'&&!(drawn&&style!=='cross')){
+      const red=aim>.8||p.role==='zombie'
+      ctx.fillStyle='#000000a6'
+      ctx.fillRect(-1.75,-1.75,3.5,3.5)
+      ctx.fillStyle=red?'#ff3525':color
       ctx.fillRect(-1.25,-1.25,2.5,2.5)
     }
     if(hit>now){
+      const life=hitKind==='kill'?320:180, t=1-(hit-now)/life
+      const gap=8+t*4, len=hitKind==='kill'?11:8
+      const col=hitKind==='kill'?'#ff4433':hitKind==='head'?'#ffd34d':'#ffffff'
       ctx.rotate(Math.PI/4)
-      cross(10,10,crit?'#ff533e':'#ffffff',2.3)
+      ctx.globalAlpha=1-t*.4
+      ctx.beginPath()
+      for(let i=0;i<4;i++){ctx.moveTo(gap,0);ctx.lineTo(gap+len,0);ctx.rotate(Math.PI/2)}
+      ctx.strokeStyle='#000000a6';ctx.lineWidth=4.2;ctx.stroke()
+      ctx.strokeStyle=col;ctx.lineWidth=2.2;ctx.stroke()
+      ctx.globalAlpha=1
     }
+    ctx.restore()
+  }
+  // Damage direction: a red arc around the crosshair toward each attacker.
+  function damageArcs(now,p,yaw,w,h){
+    if(!threats.size)return
+    const radius=Math.max(74,Math.min(w,h)*.16)
+    ctx.save()
+    ctx.translate(w/2,h/2)
+    for(const [id,t] of threats){
+      const age=now-t.at
+      if(age>1500){threats.delete(id);continue}
+      const dx=t.x-p.x,dz=t.z-p.z
+      const ahead=-dx*Math.sin(yaw)-dz*Math.cos(yaw),side=dx*Math.cos(yaw)-dz*Math.sin(yaw)
+      const a=Math.atan2(side,ahead)-Math.PI/2
+      const alpha=Math.min(1,(1500-age)/600)
+      ctx.globalAlpha=alpha
+      ctx.lineCap='butt'
+      ctx.beginPath()
+      ctx.arc(0,0,radius,a-.34,a+.34)
+      ctx.strokeStyle='#00000080'
+      ctx.lineWidth=8
+      ctx.stroke()
+      ctx.strokeStyle='#ff3a2a'
+      ctx.lineWidth=5
+      ctx.stroke()
+      ctx.rotate(a)
+      ctx.beginPath()
+      ctx.moveTo(radius+15,0);ctx.lineTo(radius+6,-7);ctx.lineTo(radius+6,7);ctx.closePath()
+      ctx.fillStyle='#ff3a2a'
+      ctx.fill()
+      ctx.rotate(-a)
+    }
+    ctx.globalAlpha=1
     ctx.restore()
   }
   // Top bar, mission, panels and banners for the tomb.
   function graveHud(s,me,p,left,end){
     const z=s.zombie
     const alive=s.players.filter(living).length
-    const undead=s.players.filter(q=>q.role==='zombie'||q.role==='king'&&z.stage!=='explore').length
+    const undead=s.players.filter(q=>q.role==='zombie'||q.role==='king'&&!asleep(z.stage)).length
     const escaped=s.players.filter(q=>q.role==='escaped').length
-    html($('red'),'<span>倖存者'+(escaped?'　已逃 '+escaped:'')+'</span><b>'+alive+'</b>')
-    html($('blue'),'<span>殭屍</span><b>'+undead+'</b>')
-    text($('round'),s.phase==='warmup'?'準備進入':end?'回合結束':stageName[z.stage])
-    text($('timer'),timeText(left))
-    $('timer').className=s.phase==='live'&&left<=10&&z.stage!=='rising'?'danger':''
-    $('mission').hidden=end
-    text($('mission'),graveMission(s,me))
-    text($('team'),roleName[p.role]+'　'+p.name)
-    $('team').style.color=p.role==='zombie'?crypt.blue:crypt.red
+    html(el.red,'<span class="side"><em>倖存者</em>'+(escaped?'<small>已逃 '+escaped+'</small>':'')+'</span><b>'+alive+'</b>')
+    html(el.blue,'<span class="side"><em>殭屍</em></span><b>'+undead+'</b>')
+    const name=z.stage==='explore'&&z.seal!=='none'?'金光封印':stageName[z.stage]
+    text(el.round,s.phase==='warmup'?'準備進入':end?'回合結束':name)
+    text(el.timer,timeText(left))
+    const pressing=z.stage==='fight'||z.stage==='escape'||z.stage==='board'||z.stage==='explore'&&z.seal==='up'
+    el.timer.className=s.phase==='live'&&left<=10&&pressing?'danger':''
+    el.mission.hidden=end
+    text(el.mission,graveMission(s,me,map))
+    html(el.team,'<em>'+roleName[p.role]+'</em>'+safeText(p.name))
+    el.team.style.color=p.role==='zombie'?crypt.blue:crypt.red
     const max=maxHp[p.kind]??maxHp[p.role]??100
-    text($('hp'),p.hp)
-    $('life').classList.toggle('critical',p.hp/max<.31)
-    $('life').querySelector('.bar b').style.width=Math.min(100,100*p.hp/max)+'%'
+    text(el.hp,p.hp)
+    el.life.classList.toggle('critical',p.hp/max<.31)
+    hpBar.style.width=Math.min(100,100*p.hp/max)+'%'
     root.classList.toggle('undead',me.role==='zombie')
-    const infection=$('infection')
+    const infection=el.infection
     infection.hidden=me.role!=='bitten'||end
-    if(!infection.hidden)text(infection.lastElementChild,Math.max(0,me.turn).toFixed(1))
-    const status=$('spectate')
+    if(!infection.hidden)text(countdown,Math.max(0,me.turn).toFixed(1))
+    const status=el.spectate
     const down=me.role==='zombie'&&!me.hp
     status.hidden=end||!(down||me.role==='escaped')
     text(status,down?'你被擊倒了……即將重新爬起':'已登上直升機，等待其他人登機')
+    const kind=down?'down':'escaped'
+    if(status.dataset.kind!==kind)status.dataset.kind=kind
     if(stage!==z.stage){
-      if(stage&&z.stage==='rising')omen('屍王甦醒了')
-      if(stage&&z.stage==='escape')omen('直升機正在趕來')
-      if(stage&&z.stage==='board')omen('直升機已降落')
+      if(stage&&z.stage==='arrival')omen('三位大師駕到','holy')
+      if(stage&&z.stage==='rising')omen('屍王甦醒了','blood')
+      if(stage&&z.stage==='fight')omen('大師們屍變了','blood')
+      if(stage&&z.stage==='escape')omen('封印破了　快逃','holy')
+      if(stage&&z.stage==='board')omen('直升機已降落','rescue')
       stage=z.stage
     }
-    const banner=$('outcome')
-    banner.hidden=!end&&s.phase!=='warmup'
+    if(seal!==z.seal){
+      if(seal&&z.seal==='up')omen('金光封印','holy')
+      seal=z.seal
+    }
+    el.outcome.hidden=!end&&s.phase!=='warmup'
     if(end){
       const title=me.role==='escaped'?'逃出生天':me.role==='zombie'?(s.winner==='blue'?'屍潮吞噬了一切':'有人逃走了'):'未能逃脫'
-      text(banner.firstElementChild,title)
-      text(banner.lastElementChild,s.reason+'　／　'+left+' 秒後開始新回合')
-    }else{
-      text(banner.firstElementChild,'準備進入古墓　'+left)
-      text(banner.lastElementChild,'奪取夜明珠，活著登上直升機')
-    }
+      const won=me.role==='escaped'||me.role==='zombie'&&s.winner==='blue'
+      setBanner('回合結束',title,'',s.reason+'　／　'+left+' 秒後開始新回合',won?'win':'lose')
+    }else setBanner('屍王古墓','準備進入古墓',left,'敲響古樹上的鈴鐺，奪取夜明珠，活著登上直升機','ready')
   }
   function draw(now,s,me,p,camera,aim,moving,showScores,latency){
-    const objectives=zombie?graveTasks(s,me,map):tasks(s,map)
+    const objectiveList=zombie?graveTasks(s,me,map):tasks(s,map)
+    const w=innerWidth,h=innerHeight
+    ctx.setTransform(1,0,0,1,0,0)
     ctx.clearRect(0,0,canvas.width,canvas.height)
+    ctx.setTransform(dpr,0,0,dpr,0,0)
     const left=Math.ceil(s.time)
     const end=s.phase==='end'||s.phase==='match'
     if(phase!==s.phase){
@@ -375,72 +630,94 @@ export function hud(room){
       if(s.phase==='warmup'||s.phase==='waiting') {
         while(feed.length)feed.pop().line.remove()
         hurt=hit=frag=0
+        threats.clear()
       }
       phase=s.phase
     }
     if(seconds!==left&&(s.phase==='warmup'||s.bomb&&!end))cue('tick')
     seconds=left
-    const board=$('scoreboard')
-    board.hidden=!showScores
-    if(showScores)html(board,(zombie?graveTable:table)(s,me,room,latency))
+    if(boardShown!==showScores){el.scoreboard.hidden=!showScores;boardShown=showScores}
+    if(showScores)html(el.scoreboard,(zombie?graveTable:table)(s,me,room,latency))
     if(previous!==s){
       if(zombie)graveHud(s,me,p,left,end)
       else{
         for(const team of ['red','blue']){
-          const count=s.players.filter(player=>player.team===team&&player.hp).length
-          html($(team),'<span>'+teamName[team]+'　'+count+' 人</span><b>'+s.score[team]+'</b>')
+          const list=s.players.filter(player=>player.team===team)
+          const pips=list.length<=9?'<span class="pips">'+list.map(q=>'<i'+(q.hp?'':' class="out"')+'></i>').join('')+'</span>':'<small>'+list.filter(q=>q.hp).length+' 人</small>'
+          html(el[team],'<span class="side"><em>'+teamName[team]+'</em>'+pips+'</span><b>'+s.score[team]+'</b>')
         }
-        $('mission').hidden=end
-        text($('mission'),mission(s,me,map))
-        text($('round'),s.phase==='waiting'?'練習中':'回合 '+String(s.round).padStart(2,'0'))
-        text($('timer'),s.phase==='waiting'?'--:--':timeText(left))
-        $('timer').className=s.phase==='live'&&(left<=10||s.bomb)?'danger':''
-        text($('team'),teamName[p.team]+'　'+p.name)
-        $('team').style.color=colors[p.team]
-        text($('hp'),p.hp)
-        $('life').classList.toggle('critical',p.hp<31)
-        $('life').querySelector('.bar b').style.width=p.hp+'%'
-        $('spectate').hidden=!!me.hp||end
-        text($('spectate'),p.hp?'觀戰　'+p.name+'　／　'+(touch?'射擊鍵':'左鍵')+'切換':'已陣亡，等待下回合')
-        const banner=$('outcome')
-        banner.hidden=!end&&s.phase!=='warmup'
-        text(banner.firstElementChild,end?(s.phase==='match'?'對戰':'回合')+(s.winner===me.team?'勝利':'失敗'):'準備作戰　'+left)
-        text(banner.lastElementChild,end?s.reason+'　／　'+left+' 秒後'+(s.phase==='match'?'開始新對戰':'進入下回合'):'先奪 5 回合獲勝')
+        el.mission.hidden=end
+        text(el.mission,mission(s,me,map))
+        text(el.round,s.phase==='waiting'?'練習中':'回合 '+two(s.round))
+        text(el.timer,s.phase==='waiting'?'--:--':timeText(left))
+        el.timer.className=s.phase==='live'&&(left<=10||s.bomb)?'danger':''
+        html(el.team,'<em>'+teamName[p.team]+'</em>'+safeText(p.name))
+        el.team.style.color=colors[p.team]
+        text(el.hp,p.hp)
+        el.life.classList.toggle('critical',p.hp<31)
+        hpBar.style.width=p.hp+'%'
+        el.spectate.hidden=!!me.hp||end
+        html(el.spectate,p.hp?'<i>'+icon('eye')+'</i><span>觀戰　<b>'+safeText(p.name)+'</b></span><small>'+(touch?'射擊鍵':'左鍵')+'切換</small>':'<span>已陣亡，等待下回合</span>')
+        el.outcome.hidden=!end&&s.phase!=='warmup'
+        if(end){
+          const won=s.winner===me.team, match=s.phase==='match'
+          setBanner(match?'對戰結束':'回合 '+two(s.round)+'　結束',(match?'對戰':'回合')+(won?'勝利':'失敗'),'',s.reason+'　／　'+left+' 秒後'+(match?'開始新對戰':'進入下回合'),won?'win':'lose')
+        }else if(s.phase==='warmup')setBanner('回合 '+two(s.round)+'　'+mapNames[room.map],'準備作戰',left,'先奪 5 回合獲勝','ready')
       }
-      html($('gun'),WEAPONS[p.weapon].name+weaponArt(p.weapon))
+      html(el.gun,'<span>'+WEAPONS[p.weapon].name+'</span>'+weaponArt(p.weapon))
       const firearm=isGun(p.weapon)
-      text($('mag'),firearm?p.ammo:p.weapon==='knife'?'近戰':p.weapon==='claw'?'撕咬':'投擲 × '+p.ammo)
-      $('ammo').classList.toggle('tool',!firearm)
-      text($('reserve'),p.reserve)
-      $('mag').classList.toggle('danger',firearm&&p.ammo<=4)
-      $('blind').style.opacity=Math.min(1,(p.flash||0)*1.65)
+      text(el.mag,firearm?p.ammo:p.weapon==='knife'?'近戰':p.weapon==='claw'?'撕咬':'投擲 × '+p.ammo)
+      el.ammo.classList.toggle('tool',!firearm)
+      text(el.reserve,p.reserve)
+      el.mag.classList.toggle('danger',firearm&&p.ammo<=4)
+      el.blind.style.opacity=Math.min(1,(p.flash||0)*1.65)
       belt.hidden=!me.hp||end||zombie&&me.role!=='human'
       slots.forEach((button,i)=>{
         button.classList.toggle('selected',p.slot===i+1)
         button.disabled=i===4&&!p.frags||i===5&&!p.flashes
       })
       const action=zombie?gravePrompt(s,me):prompt(s,me,map)
-      const activity=$('activity')
+      const activity=el.activity
       activity.hidden=!me.hp||!(action||me.reload||me.progress)
-      text(activity.firstElementChild,action?(touch?'長按互動':'長按 E')+'　'+action:'裝填中')
-      activity.querySelector('span').style.width=100*(me.progress||me.reload)+'%'
+      if(!activity.hidden){
+        html(act.label,action?(touch?'':'<kbd>E</kbd>')+'<span>'+(touch?'長按互動':'長按')+'　'+action+'</span>':'<span>裝填中</span>')
+        activity.dataset.kind=action?'use':'reload'
+        act.fill.style.width=100*(me.progress||me.reload)+'%'
+      }
+      // Low health: a pulsing vignette and a heartbeat while it lasts.
+      const max=zombie?maxHp[p.kind]??maxHp[p.role]??100:100
+      const nowLow=!!me.hp&&p.id===me.id&&!end&&p.hp/max<.31&&(!zombie||living(me))
+      if(nowLow!==low){low=nowLow;root.classList.toggle('low',low)}
       previous=s
     }
+    if(low&&now>beat){cue('heart',.9);beat=now+1100}
     if(zombie&&omenUntil&&now>omenUntil){
-      $('omen').hidden=true
+      el.omen.hidden=true
       omenUntil=0
     }
     while(feed[0]?.expires<now)feed.shift().line.remove()
-    $('damage').style.opacity=Math.max(0,(hurt-now)/480)
-    $('frag').hidden=frag<now
-    drawRadar(s,p,camera.rotation.y,objectives)
-    markers(s,p,camera,objectives,aim)
-    reticle(now,p,aim,moving)
+    for(const f of feed)if(!f.out&&now>f.expires-380){f.out=true;f.line.classList.add('out')}
+    const hurtLevel=Math.max(0,Math.round((hurt-now)/48)/10)
+    if(hurtLevel!==hurtShown){el.damage.style.opacity=hurtLevel;hurtShown=hurtLevel}
+    const fragOn=frag>=now
+    if(fragOn!==fragShown){el.frag.hidden=!fragOn;fragShown=fragOn}
+    if(fpsOn!==!!profile.showFps){fpsOn=!!profile.showFps;el.fps.hidden=!fpsOn;frames=0;fpsAt=now}
+    if(fpsOn){
+      frames++
+      if(now-fpsAt>=500){text(el.fps,Math.round(frames*1000/(now-fpsAt))+' FPS');frames=0;fpsAt=now}
+    }
+    drawRadar(s,p,camera.rotation.y,objectiveList)
+    allies(s,p,camera,aim,w,h)
+    objectives(s,p,camera,objectiveList,aim,w,h,now)
+    reticle(now,p,aim,moving,w,h)
+    if(me.hp)damageArcs(now,p,camera.rotation.y,w,h)
   }
   function dispose(){
+    ctx.setTransform(1,0,0,1,0,0)
     ctx.clearRect(0,0,canvas.width,canvas.height)
-    root.classList.remove('crypt','undead')
-    $('infection').hidden=$('omen').hidden=true
+    root.classList.remove('crypt','undead','low')
+    el.infection.hidden=el.omen.hidden=el.fps.hidden=true
+    threats.clear()
   }
   return {draw,resize,shot,dispose}
 }

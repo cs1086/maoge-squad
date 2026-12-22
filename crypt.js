@@ -5,9 +5,109 @@
 // collision model. Steps are 0.375 m, below the walkable step height.
 export const BOTTOM = -6
 // Stage lengths in seconds, shared by the match and the client animations.
-export const TIMES = { warmup: 6, explore: 240, rising: 3.4, escape: 24, board: 40, end: 10 }
+// bell: the tomb is locked until someone shoots the bell on the old tree.
+// arrival: three exorcists descend. explore: until the masters seal the
+// burial chamber (seal), then until the king stirs by himself (wake).
+// rising: the king wakes and poisons the masters. fight: sealed in with
+// the dead until the seal breaks. escape: the helicopter, already circling
+// since the king woke, comes in to land. board: it waits on the pad.
+export const TIMES = {
+  warmup: 6, bell: 30, arrival: 13, seal: 60, wake: 60, rising: 6.4, fight: 40, escape: 16, board: 40, end: 10,
+}
+// The exorcists' rite inside the burial chamber, in seconds.
+// charge: longest run before they are placed at their posts. watch: they
+// look around before sealing. chant: the seal takes shape. take: bots leave
+// the pearl alone this long after the seal. mist: when the king breathes
+// on the masters during rising, and turn: when their change is complete.
+export const RITE = { charge: 24, watch: 7, chant: 2.5, take: 22, mist: 3.5, turn: 5.6 }
+export const MASTERS = { monk: '老和尚', taoist: '茅山道士', hunter: '捉鬼大師' }
+// What the masters say. Scripted lines play at fixed times in a rite phase.
+export const LINES = {
+  greet: ['monk', '阿彌陀佛。各位施主，不可以拿走寶物！'],
+  smell: ['taoist', '好重的屍氣……這座墓裡養著一具屍王。'],
+  go: ['hunter', '別發呆了，我們趕快下去殺屍！'],
+  compass: ['hunter', '羅盤轉個不停，屍王就躺在那口石棺裡。'],
+  warn: ['taoist', '千萬別碰那顆夜明珠。'],
+  wait: ['monk', '外面的人快進來，要封印了！'],
+  seal: ['monk', '為了防止殭屍逃走，我封印此處！'],
+  guard: ['taoist', '有貧道在，屍王翻不了身。'],
+  stop: ['monk', '施主，萬萬不可！'],
+  woke: ['taoist', '不好！屍王醒了！'],
+  mist: ['monk', '這……這是屍毒……'],
+}
+export const SCRIPT = {
+  arrive: [[6.2, 'greet'], [8.5, 'smell'], [10.5, 'go']],
+  watch: [[0.8, 'compass'], [3.5, 'warn']],
+  guard: [[6, 'guard']],
+  mist: [[0.7, 'woke'], [4.2, 'mist']],
+}
+export const LINE_TIME = 3.2
 const SKY = 9, W = 72, D = 124, X0 = -W / 2, Z0 = -D / 2
 const ROCK = NaN
+const ease = t => t * t * (3 - 2 * t)
+const clamp01 = t => Math.max(0, Math.min(1, t))
+function bezier([a, b, c, d], t) {
+  const u = 1 - t
+  const k = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]
+  const at = i => k[0] * a[i] + k[1] * b[i] + k[2] * c[i] + k[3] * d[i]
+  const slope = i => 3 * u * u * (b[i] - a[i]) + 6 * u * t * (c[i] - b[i]) + 3 * t * t * (d[i] - c[i])
+  return { x: at(0), y: at(1), z: at(2), dx: slope(0), dz: slope(2) }
+}
+const turnTo = (from, to, t) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * t
+const heading = (dx, dz) => Math.atan2(-dx, -dz)
+
+// The exorcists' entrance, shared by the match and the renderer so every
+// client sees the same flight. t is seconds since the bell rang. ride is
+// 1 while the master stands on the cloud or sword or sits on the bike.
+// The monk drops from the sky on a cloud, the Taoist swoops in on his
+// flying sword and the ghost hunter skids up the road on his motorbike.
+const FLIGHT = {
+  taoist: [[40, 32, -26], [22, 27, 4], [11, 12, 43], [3.1, 0.5, 30.4]],
+  hunter: [[-2, 0, 72], [-2, 0, 47], [-2.2, 0, 36.5], [-3.9, 0, 32.4]],
+}
+export function arrival(kind, t) {
+  if (kind === 'monk') {
+    const u = clamp01((t - 0.1) / 4.5), e = 1 - (1 - u) ** 3
+    const step = clamp01((t - 4.7) / 0.4)
+    const y = 34 + (0.42 - 34) * e
+    return { x: 0, y: y * (1 - step), z: 33 + (29.6 - 33) * e, yaw: t > 11.6 ? turnTo(Math.PI, 0, ease(clamp01((t - 11.6) / 0.8))) : Math.PI, ride: step < 1 ? 1 : 0 }
+  }
+  if (kind === 'taoist') {
+    const u = clamp01((t - 0.6) / 3.7), e = 1 - (1 - u) ** 2.2
+    const p = bezier(FLIGHT.taoist, e)
+    const hop = clamp01((t - 4.3) / 0.3)
+    let yaw = t < 4.3 ? heading(p.dx, p.dz) : turnTo(heading(-7.9, -12.6), Math.PI, ease(clamp01((t - 4.4) / 0.7)))
+    if (t > 11.6) yaw = turnTo(Math.PI, 0, ease(clamp01((t - 11.6) / 0.8)))
+    return { x: p.x, y: p.y * (1 - hop) + Math.sin(hop * Math.PI) * 0.35, z: p.z, yaw, ride: hop < 1 ? 1 : 0 }
+  }
+  // The bike brakes hard and its tail swings out as it stops.
+  const u = clamp01((t - 1.4) / 3.5), e = 1 - (1 - u) ** 2
+  const p = bezier(FLIGHT.hunter, e)
+  const bike = { x: p.x, z: p.z, yaw: heading(p.dx, p.dz) + 0.55 * ease(clamp01((u - 0.72) / 0.28)) }
+  if (t < 4.9) return { x: p.x, y: 0, z: p.z, yaw: bike.yaw, ride: 1, bike }
+  const off = ease(clamp01((t - 4.9) / 0.8))
+  const land = { x: -3.0, z: 30.4 }
+  let yaw = turnTo(bike.yaw, Math.PI, off)
+  if (t > 11.6) yaw = turnTo(Math.PI, 0, ease(clamp01((t - 11.6) / 0.8)))
+  return { x: p.x + (land.x - p.x) * off, y: Math.sin(off * Math.PI) * 0.25, z: p.z + (land.z - p.z) * off, yaw, ride: 0, bike }
+}
+
+// Movement colliders that come and go: the locked tomb gates before the
+// masters arrive, and the golden seal over the burial chamber's doors.
+const views = new WeakMap()
+export function walls(map, z) {
+  const spec = map.zombie
+  if (!spec || !z) return map
+  const mode = z.stage === 'bell' || z.stage === 'arrival' ? 'gates' : z.seal === 'up' ? 'seal' : null
+  if (!mode) return map
+  let cache = views.get(map)
+  if (!cache) views.set(map, cache = {})
+  return cache[mode] ??= { ...map, boxes: [...map.boxes, ...(mode === 'gates' ? spec.gates : spec.seal.doors)] }
+}
+export function inChamber(map, p) {
+  const r = map.zombie.seal.room
+  return p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1 && p.y < BOTTOM + 3
+}
 
 function seeded(seed) {
   return () => ((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296)
@@ -147,6 +247,9 @@ export function buildCrypt() {
     }
   }
   for (const [x, z] of trees) add('tree', x, z, 0.75, 0.75, 7)
+  // The old bell tree, right of the tomb road as you face the tomb.
+  const bellTree = { x: 7.4, z: 25 }
+  add('tree', bellTree.x, bellTree.z, 1, 1, 7)
   add('arch', -4.3, 25.6, 0.9, 0.9, 5.6)
   add('arch', 4.3, 25.6, 0.9, 0.9, 5.6)
   add('rail', -3.3, 14, 0.6, 19.6, 0.9)
@@ -179,13 +282,41 @@ export function buildCrypt() {
         [{ x: 24.5, z: 16 }, { x: 24, z: -4 }, { x: 27, z: -26 }, { x: 27, z: -45 }, { x: 18, z: -53 }],
         [{ x: 0, z: 18 }, { x: 0, z: -12 }, { x: 11.2, z: -13.5 }, { x: 0, z: -26 }, { x: 10, z: -34 }, { x: 7, z: -50 }],
       ],
-      posts: [{ x: -6, z: -50 }, { x: 6, z: -50 }, { x: -11, z: -53 }, { x: 11, z: -53 }, { x: -3, z: -49 }, { x: 3, z: -49 }],
+      // Raider posts in the burial chamber, clear of the masters and the dais.
+      posts: [[-6.5, -49.4], [6.5, -49.4], [-11.6, -49.8], [11.6, -49.8], [-12.6, -53.4], [12.6, -53.4], [-7.4, -55.6], [7.4, -55.6]]
+        .map(([x, z]) => ({ x, z })),
       // Burial corpses climb out of these coffins once the king is awake.
       ghouls: [
         { x: -16.5, z: -32, y: B + 0.85 }, { x: 16.5, z: -36, y: B + 0.85 }, { x: -16.5, z: -40, y: B + 0.85 },
         { x: 16.5, z: -28, y: B + 0.85 }, { x: -28, z: -2.5, y: B + 0.85 }, { x: 9, z: -16.5, y: B + 1 },
       ],
       rooms,
+      // A bronze bell hangs from the old tree. Shooting it calls the masters.
+      bell: { x: 6, y: 3.05, z: 26.85, r: 0.62, tree: bellTree },
+      // Where the crew waits in front of the arch before the tomb opens.
+      crowd: [[0.4, 33.8], [2.4, 33.8], [4.4, 33.8], [6.4, 33.8], [8.4, 33.8], [1.4, 35.8], [3.4, 35.8], [5.4, 35.8],
+        [7.4, 35.8], [9.2, 35.4], [0.6, 37.6], [-0.4, 35.6]].map(([x, z]) => ({ x, z })),
+      // The iron gate at the foot of the tomb stairs and boards across the sinkhole.
+      gates: [
+        { kind: 'gate', x: 0, z: 3.3, w: 4.4, d: 0.3, h: 4.6, y: B },
+        { kind: 'gate', x: 24.5, z: 3, w: 5, d: 0.3, h: 3.2, y: B },
+      ],
+      // The golden seal closes the burial chamber's three doorways.
+      seal: {
+        room: { x0: -15, x1: 15, z0: -61, z1: -48 },
+        doors: [
+          { kind: 'seal', x: 0, z: -47.8, w: 6, d: 0.4, h: 4.5, y: B, inward: { x: 0, z: -1 } },
+          { kind: 'seal', x: -15.25, z: -53, w: 0.4, d: 4, h: 3.2, y: B, inward: { x: 1, z: 0 } },
+          { kind: 'seal', x: 15.25, z: -53, w: 0.4, d: 4, h: 3.2, y: B, inward: { x: -1, z: 0 } },
+        ],
+      },
+      // The three masters: where they land in the graveyard and where they
+      // stand guard around the king's coffin.
+      masters: [
+        { kind: 'monk', name: MASTERS.monk, post: { x: 0, z: -49.7 } },
+        { kind: 'taoist', name: MASTERS.taoist, post: { x: 3.4, z: -52.6 } },
+        { kind: 'hunter', name: MASTERS.hunter, post: { x: -3.4, z: -52.6 } },
+      ],
     },
     cells: { w: W, d: D, x0: X0, z0: Z0, floor, ceil, sky: SKY },
     graves, trees,

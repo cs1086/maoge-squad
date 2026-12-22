@@ -1,5 +1,6 @@
 import {maps} from './maps.js'
 import {movePlayer, SLOTS, slotFor} from './shared.js'
+import {walls} from './crypt.js'
 import {arena} from './arena.js'
 import {hud} from './hud.js'
 import {cue} from './audio.js'
@@ -32,6 +33,12 @@ export async function connect(join,profile,menu,signal){
     socket.onmessage=e=>{
       const message=JSON.parse(e.data)
       if(message.type==='error')return fail(offline(message.message))
+      // A private room's lobby: wait there, however long, until the host starts.
+      if(message.type==='room'){
+        clearTimeout(timeout)
+        menu.room?.(message,{start:()=>send({type:'start'}),setup:o=>send({type:'setup',...o}),side:side=>send({type:'side',side})})
+        return
+      }
       if(message.type==='welcome'){
         clearTimeout(timeout)
         try{resolve(createMatch(socket,send,message,profile,menu,touch))}
@@ -42,10 +49,13 @@ export async function connect(join,profile,menu,signal){
 }
 
 function createMatch(socket,send,room,profile,menu,touch){
-  const art=arena(room,profile), ui=hud(room), map=maps[room.map]
+  // The HUD reads crosshair and FPS settings from the live profile.
+  const art=arena(room,profile), ui=hud(room,profile), map=maps[room.map]
   // Zombie mode: no spectating, the undead keep their own view even when
   // knocked down, and escaped raiders only look around from the helicopter.
   const zombie=!!map.zombie
+  // The tomb's locked gates and the golden seal come and go with the round.
+  const ground=()=>zombie?walls(map,state?.zombie):map
   const canvas=$('view'), keys=new Set(), inputs=[]
   const events=new AbortController()
   const on=(node,type,fn)=>node.addEventListener(type,fn,{signal:events.signal})
@@ -200,7 +210,7 @@ function createMatch(socket,send,room,profile,menu,touch){
     if(me.hp&&me.role!=='escaped'&&(state.phase==='live'||state.phase==='waiting')){
       for(let i=0;i<inputs.length;i++){
         const span=(inputs[i+1]?.now??now)-Math.max(now-250,inputs[i].now)
-        if(span>0)movePlayer(target,inputs[i].input,map,span*.001)
+        if(span>0)movePlayer(target,inputs[i].input,ground(),span*.001)
       }
     }
     const distance=Math.hypot(local.x-target.x,local.z-target.z,local.y-target.y)
@@ -236,7 +246,7 @@ function createMatch(socket,send,room,profile,menu,touch){
     const active=me.hp&&me.role!=='escaped'&&(state.phase==='live'||state.phase==='waiting')&&!paused
     const input=sample()
     const prevX=local.x,prevZ=local.z
-    if(active)movePlayer(local,input,map,dt)
+    if(active)movePlayer(local,input,ground(),dt)
     let player=local,view={yaw,pitch:pitch+recoil}
     if(!me.hp&&!zombie){
       const live=allies()

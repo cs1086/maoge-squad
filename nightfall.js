@@ -6,21 +6,48 @@ import { glowTexture } from './world/crypt-art.js'
 import { sounds, ambience, silence } from './dread.js'
 import { haunt } from './haunt.js'
 import { TIMES } from './crypt.js'
+import { createMaster } from './models/masters.js'
+import { rite } from './rite.js'
 
 // Everything in 屍王古墓 that follows the match rather than the map: the pearl,
 // the rescue helicopter, flashlights, the king's awakening, ghouls bursting
-// from their coffins, the undead bodies and the horror sound mix.
+// from their coffins, the undead bodies and the horror sound mix. The
+// exorcists' rite has its own module, public/rite.js.
 const { clamp, smoothstep, lerp, damp } = T.MathUtils
 const PI = Math.PI
 const LAND_YAW = 2.28
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z)
-const ease = t => t * t * (3 - 2 * t)
 
-// What each player looks like. Escaped raiders sit inside the helicopter.
+// Distance along a ray to an axis-aligned map box, or `limit` if it misses.
+let slabNear = 0, slabFar = 0
+function slab(p, d, lo, hi) {
+  if (Math.abs(d) < 1e-9) return p >= lo && p <= hi
+  let a = (lo - p) / d, c = (hi - p) / d
+  if (a > c) [a, c] = [c, a]
+  slabNear = Math.max(slabNear, a)
+  slabFar = Math.min(slabFar, c)
+  return slabNear <= slabFar
+}
+function rayBox(o, f, b, limit) {
+  slabNear = 0
+  slabFar = limit
+  const base = b.y ?? 0
+  return slab(o.x, f.x, b.x - b.w / 2, b.x + b.w / 2) && slab(o.y, f.y, base, base + b.h) &&
+    slab(o.z, f.z, b.z - b.d / 2, b.z + b.d / 2) ? slabNear : limit
+}
+const ease = t => t * t * (3 - 2 * t)
+// The king sleeps through these stages.
+const CALM = new Set(['bell', 'arrival', 'explore'])
+const MASTER = new Set(['monk', 'taoist', 'hunter'])
+const KING_RED = new T.Color(0xff2a14), POISON = new T.Color(0x7dff2e)
+
+// What each player looks like. Escaped raiders sit inside the helicopter,
+// and the masters are nowhere until the bell calls them.
 export function look(p, stage) {
   if (p.role === 'escaped') return null
-  if (p.kind === 'king') return stage === 'explore' ? null : 'king'
+  if (p.kind === 'king') return CALM.has(stage) ? null : 'king'
   if (p.kind === 'ghoul') return 'ghoul'
+  if (MASTER.has(p.kind)) return stage === 'bell' ? null : p.kind
   return p.role === 'zombie' ? 'zombie' : 'raider'
 }
 
@@ -47,8 +74,11 @@ function beamMaterial(color, strength) {
       varying vec3 vNormal;
       varying vec3 vView;
       void main() {
-        float facing = abs(dot(normalize(vNormal), normalize(vView)));
-        float a = strength * pow(1.0 - along, 1.7) * pow(facing, 1.4) * smoothstep(0.0, 0.08, along);
+        // Clamped: interpolation can carry along past 1, and pow() of a
+        // negative base is NaN, which bloom then smears over the HDR frame.
+        float facing = clamp(abs(dot(normalize(vNormal), normalize(vView))), 0.0, 1.0);
+        float t = clamp(along, 0.0, 1.0);
+        float a = strength * pow(1.0 - t, 1.7) * pow(facing, 1.4) * smoothstep(0.0, 0.08, t);
         gl_FragColor = vec4(color, a);
       }`,
     transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide,
@@ -178,6 +208,29 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
   torch.shadow.bias = -0.0006
   torch.shadow.normalBias = 0.03
   scene.add(torch, torch.target)
+  // How far the torch's hotspot reaches: the nearest body or map box in the
+  // middle of the beam, out to TORCH_REACH, where it shines at full power.
+  const TORCH_REACH = 6
+  let reach = TORCH_REACH
+  const ahead = new T.Vector3()
+  function hotspot(state, view) {
+    const o = camera.position
+    ahead.set(0, 0, -1).applyQuaternion(camera.quaternion)
+    let near = ahead.y < -1e-3 ? Math.min(TORCH_REACH, (B - o.y) / ahead.y) : TORCH_REACH
+    for (const p of state.players) {
+      const at = p.id !== view.id && view.where(p.id)
+      if (!at) continue
+      const rx = at.x - o.x, ry = at.y + 1.1 - o.y, rz = at.z - o.z
+      const along = rx * ahead.x + ry * ahead.y + rz * ahead.z
+      if (along < 0.2 || along >= near) continue
+      if (Math.hypot(rx - ahead.x * along, ry - ahead.y * along, rz - ahead.z * along) < 0.5 + along * 0.15) near = along
+    }
+    for (const b of map.boxes) {
+      if (Math.abs(b.x - o.x) > b.w / 2 + near || Math.abs(b.z - o.z) > b.d / 2 + near) continue
+      near = rayBox(o, ahead, b, near)
+    }
+    return Math.max(0.3, near)
+  }
   const crewLights = Array.from({ length: mobile ? 1 : 2 }, () => {
     const light = new T.SpotLight(0xfff0d8, 0, 26, 0.45, 0.6, 1.4)
     scene.add(light, light.target)
@@ -272,7 +325,7 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     const on = root.visible && heliState !== 'leaving'
     search.intensity = on ? 900 : 0
     searchCone.visible = on
-    if (!on) return
+    if (!on) return false
     root.updateMatrixWorld()
     if (heliState === 'landed') {
       // From the door, sweeping between the two ways out of the tomb.
@@ -290,7 +343,21 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     searchCone.position.copy(search.position)
     searchCone.lookAt(search.target.position)
     searchCone.scale.set(length * 0.3, length * 0.3, length)
+    return true
   }
+  // Until the helicopter needs it, its searchlight is the motorbike's lamp.
+  function aimHeadlight(bike) {
+    bike.updateMatrixWorld()
+    search.intensity = 150
+    search.position.set(0, 0.96, -0.86).applyMatrix4(bike.matrixWorld)
+    search.target.position.set(0, -0.4, -14).applyMatrix4(bike.matrixWorld)
+    search.target.updateMatrixWorld()
+  }
+
+  // The exorcists: bell, gates, rides, speech, seal and poison.
+  const bikeBeam = beamMaterial(0xfff1d0, 0.18)
+  const ritual = rite({ scene, camera, map, hud, glow, puffs, beam: bikeBeam, pan, level, director, mobile })
+  const cast = new Map()
 
   // The awakening: the sarcophagus lid is thrown off, chains burst and the
   // seals scatter. Ghouls later shove their own coffin lids aside.
@@ -432,7 +499,33 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
   }
 
   // Bodies. Raiders reuse the soldier model; the dead have their own rigs.
+  // The masters keep one body from their entrance to their death.
   function actor(kind) {
+    if (MASTER.has(kind)) {
+      const body = createMaster(kind)
+      const a = {
+        kind, root: body.root, head: body.head, growl: 0, pitch: { monk: 0.78, taoist: 0.9, hunter: 1 }[kind], foot: 0,
+        fire: () => body.fire(), hurt: () => body.hurt(),
+        dispose() {
+          if (cast.get(kind) === a) cast.delete(kind)
+          body.dispose()
+        },
+        update(dt, p, moving) {
+          const at = ritual.place(kind)
+          if (at) {
+            body.root.position.set(at.x, at.y, at.z)
+            body.root.rotation.y = at.yaw
+          }
+          const s = ritual.situation(p, moving)
+          body.update(dt, s)
+          // No footsteps on a cloud, a sword or a motorbike.
+          if (s.mode === 'ride') a.foot = 0.3
+          if (s.turned && !a.growl) a.growl = 1 + Math.random() * 2
+        },
+      }
+      cast.set(kind, a)
+      return a
+    }
     if (kind === 'raider') {
       const soldier = createSoldier('raider')
       let clock = 0
@@ -460,7 +553,7 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
   }
 
   // Local stage clock: state.time only arrives with each snapshot.
-  let lastState = null, stageTime = 0, stage = 'explore', round = null, clock = 0, seen = new Set(), wasStage = null
+  let lastState = null, stageTime = 0, stage = 'bell', round = null, clock = 0, seen = new Set(), wasStage = null
   let pearlSeen = 0
   function update(dt, state, me, view) {
     clock += dt
@@ -476,12 +569,12 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       seen = new Set(state.players.filter(p => p.kind === 'ghoul').map(p => p.id))
       for (const p of state.players) if (p.kind === 'ghoul') burstCoffin(p, true)
       wasStage = z.stage
-      if (z.stage !== 'explore') awaken(true)
+      if (!CALM.has(z.stage)) awaken(true)
     }
     stage = z.stage
     if (z.stage !== wasStage) {
       if (z.stage === 'rising' && !awakened) awaken(false)
-      if (z.stage === 'explore' && awakened) restoreTomb()
+      if (CALM.has(z.stage) && awakened) restoreTomb()
       wasStage = z.stage
     }
     for (const p of state.players) {
@@ -534,18 +627,29 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       sounds.whisper(0.35, (Math.random() - 0.5) * 0.6)
     }
 
-    const k = stage !== 'explore' && state.players.find(p => p.kind === 'king')
-    const kAt = k && view.where(k.id)
-    kingLight.intensity = kAt ? (k.down > 0 ? 0.8 : 2.6) * (0.85 + 0.15 * Math.sin(clock * 5.3)) : 0
-    if (kAt) kingLight.position.set(kAt.x - Math.sin(kAt.yaw) * 0.6, kAt.y + 1.5, kAt.z - Math.cos(kAt.yaw) * 0.6)
-
-    // Helicopter.
+    // Helicopter, then the rite, whose motorbike borrows the searchlight.
     placeHeli(dt, z, stageTime, clock)
-    aimSearch(clock)
+    const searching = aimSearch(clock)
+    const rited = ritual.update(dt, state, me, view, cast)
+    if (!searching && rited.headlight) aimHeadlight(rited.headlight)
+    quake = Math.max(quake, rited.quake)
+
+    // The king's red glow turns poison green while he breathes on the masters.
+    const k = !CALM.has(stage) && state.players.find(p => p.kind === 'king')
+    const kAt = k && view.where(k.id)
+    kingLight.color.copy(KING_RED).lerp(POISON, rited.poison)
+    kingLight.intensity = kAt ? (k.down > 0 ? 0.8 : 2.6 + rited.poison * 5) * (0.85 + 0.15 * Math.sin(clock * 5.3)) : 0
+    if (kAt) kingLight.position.set(kAt.x - Math.sin(kAt.yaw) * 0.6, kAt.y + 1.5, kAt.z - Math.cos(kAt.yaw) * 0.6)
 
     // Flashlights for the living. Undead and escaped players see without one.
     const living = me.role === 'human' || me.role === 'bitten'
-    torch.intensity = living && !view.spectating ? 34 * director.flicker : 0
+    // Like a real lamp's hotspot, the torch eases off on whatever is right
+    // in front of it, so a face at arm's length doesn't burn out to white.
+    if (living && !view.spectating) {
+      const goal = hotspot(state, view)
+      reach += (goal - reach) * (1 - Math.exp(-dt * (goal < reach ? 10 : 4)))
+    } else reach = TORCH_REACH
+    torch.intensity = living && !view.spectating ? 34 * director.flicker * clamp((reach / TORCH_REACH) ** 1.15, 0.32, 1) : 0
     if (torch.intensity) {
       torch.position.set(0.16, -0.1, 0.05).applyQuaternion(camera.quaternion).add(camera.position)
       torch.target.position.set(0, 0, -10).applyQuaternion(camera.quaternion).add(camera.position)
@@ -607,7 +711,7 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       }
     }
     const under = clamp((-camera.position.y - 0.5) / 2, 0, 1)
-    const awake = stage !== 'explore'
+    const awake = !CALM.has(stage)
     const hunted = awake && alive ? Math.max(0.3, 1 - nearest / 20) : awake ? 0.25 : 0
     const heliDistance = heli.root.visible ? heli.root.position.distanceTo(camera.position) : Infinity
     ambience({
@@ -615,12 +719,13 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       rotor: heli.root.visible ? clamp(1.6 / (1 + heliDistance * 0.045), 0, 1) * 0.55 * (under ? 0.4 : 1) : 0,
       rotorPan: heli.root.visible ? pan(heli.root.position) : 0,
       heart: alive ? clamp(1 - nearest / 11, 0, 1) : 0,
+      seal: rited.hum,
     })
   }
 
   // Undead voices, played by the actor loop for bodies near the camera.
   function voice(a, p, dt) {
-    if (!a.growl || p.down > 0 || (p.kind === 'king' && stage === 'explore')) return
+    if (!a.growl || p.down > 0 || (p.kind === 'king' && CALM.has(stage))) return
     if ((a.growl -= dt) > 0) return
     a.growl = (p.kind === 'king' ? 2.5 : 3) + Math.random() * 5
     const l = level(p, 0.16)
@@ -636,12 +741,16 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
   return {
     look: p => look(p, stage), actor, update, voice, seat,
     get stage() { return stage },
-    get awake() { return stage !== 'explore' },
+    get awake() { return !CALM.has(stage) },
     get shake() { return Math.max(quake * 0.05, director.shake * 0.04) },
     get heliYaw() { return heli.root.rotation.y },
     jolt: director.jolt,
+    // Bullets that stop at the bell swing it.
+    shot: (event, shooter) => ritual.shot(event, shooter),
     dispose() {
       silence()
+      ritual.dispose()
+      bikeBeam.dispose()
       director.dispose()
       puffs.dispose()
       for (const beam of beams.values()) scene.remove(beam.cone, beam.lens)

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160" viewBox="0 0 320 160">
+  <!-- Alpha mask for worn print: mostly solid, with sparse flecks knocked out. -->
+  <filter id="g" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency=".42 .26" numOctaves="4" seed="4" stitchTiles="stitch"/>
+    <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -20 15"/>
+  </filter>
+  <rect width="100%" height="100%" filter="url(#g)"/>
+</svg>

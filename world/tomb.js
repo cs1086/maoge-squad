@@ -315,7 +315,7 @@ function sky(group, moonDir) {
         float t=max(dir.y,0.);
         vec3 zenith=mix(vec3(.0012,.0018,.004),vec3(.006,.0004,.0003),blood);
         vec3 horizon=mix(haze,vec3(.05,.006,.004),blood);
-        vec3 col=mix(horizon,zenith,pow(t,.5));
+        vec3 col=mix(horizon,zenith,sqrt(t));
         vec2 grid=vec2(atan(dir.z,dir.x)*160.,asin(clamp(dir.y,-1.,1.))*160.);
         vec2 cell=floor(grid);
         float h=hash(cell);
@@ -372,7 +372,11 @@ function flames(group) {
         vec2 p=gl_PointCoord*2.-1.;
         float d=dot(p,p);
         if(d>1.)discard;
-        gl_FragColor=vec4(vTint*(exp(-d*4.)*.55+exp(-d*14.)*.5)*vFlick*(1.-d),1.);
+        // Authored as display values: linearise, then encode like every other material.
+        vec3 c=vTint*(exp(-d*4.)*.55+exp(-d*14.)*.5)*vFlick*(1.-d);
+        gl_FragColor=vec4(pow(c,vec3(2.2)),1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }` : `
       varying vec3 vTint;
       varying float vFlick;
@@ -384,7 +388,9 @@ function flames(group) {
         float core=exp(-d*d*2.6);
         if(core<.01)discard;
         vec3 c=vTint*core*1.5+vec3(1.,.93,.75)*pow(core,4.)*1.2;
-        gl_FragColor=vec4(c*vFlick,1.);
+        gl_FragColor=vec4(pow(c*vFlick,vec3(2.2)),1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }`,
   })
   const make = (halo) => {

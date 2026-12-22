@@ -1,7 +1,8 @@
 // Static hosting has no WebSocket server. Run the same match locally, and
 // only contact PeerJS for invitation rooms. The host owns every player's state.
-import {Match, STEP, MAX_PLAYERS} from './server/match.js'
-import {ZombieMatch, zombieRoles} from './server/zombie.js'
+import {Match, STEP, MAX_PLAYERS, safeName} from './server/match.js'
+import {ZombieMatch, ZOMBIE_PLAYERS, zombieRoles, STAGES, RITES} from './server/zombie.js'
+import {LINES} from './crypt.js'
 import {maps} from './maps.js'
 import {WEAPONS, throwable} from './shared.js'
 
@@ -15,15 +16,28 @@ const validPosition = p => p && [p.x,p.z].every(x => Number.isFinite(x) && Math.
 const validSpatial = p => validPosition(p) && Number.isFinite(p.y) && Math.abs(p.y) < 1024
 const validWeapon = w => typeof w === 'string' && Object.hasOwn(WEAPONS,w)
 const oneOf = (value, list) => list.includes(value)
+const validName = name => typeof name === 'string' && name.length <= 28 && !/[<>&"'\p{Cc}\p{Cf}]/u.test(name)
+const SIDES = ['red','blue']
+const capacityOf = map => maps[map].zombie ? ZOMBIE_PLAYERS : MAX_PLAYERS
+// A private room's lobby roster, as the host sends it to each member.
+function validRoom(m, code) {
+  return m.code === code && typeof m.map === 'string' && Object.hasOwn(maps,m.map) && typeof m.bots === 'boolean'
+    && Number.isInteger(m.capacity) && m.capacity > 0 && m.capacity <= MAX_PLAYERS && validId(m.you) && validId(m.host)
+    && Array.isArray(m.members) && m.members.length <= MAX_PLAYERS
+    && m.members.every(p => validId(p.id) && validName(p.name) && oneOf(p.side,SIDES))
+}
 // Zombie rooms add the undead: twelve raiders, the king and his burial corpses.
 function validZombie(m) {
   const z = m.zombie
   if (!z || typeof z !== 'object') return false
-  if (!oneOf(z.stage,['explore','rising','escape','board']) || !oneOf(z.heli,['away','inbound','landed','leaving'])) return false
-  if (!Number.isFinite(z.elapsed) || !(z.awakener === null || validId(z.awakener))) return false
+  if (!oneOf(z.stage,STAGES) || !oneOf(z.heli,['away','inbound','landed','leaving'])) return false
+  if (!oneOf(z.rite,RITES) || !oneOf(z.seal,['none','chant','up','broken'])) return false
+  if (![z.elapsed,z.riteTime].every(Number.isFinite)) return false
+  if (![z.awakener,z.ringer].every(id => id === null || validId(id))) return false
+  if (z.line !== null && !(z.line && Object.hasOwn(LINES,z.line.id) && Number.isFinite(z.line.t))) return false
   const t = z.treasure
   if (!validSpatial(t) || !(t.carrier === null || validId(t.carrier)) || typeof t.home !== 'boolean') return false
-  return m.players.every(p => oneOf(p.role,zombieRoles) && oneOf(p.kind,['raider','king','ghoul'])
+  return m.players.every(p => oneOf(p.role,zombieRoles) && oneOf(p.kind,['raider','king','ghoul','monk','taoist','hunter'])
     && [p.speed,p.turn,p.down,p.bites,p.downs,p.escapes].every(Number.isFinite))
 }
 
@@ -54,15 +68,63 @@ function validFrame(m) {
     && [p.y,p.vy,p.yaw,p.pitch,p.kills,p.deaths,p.hp,p.ammo,p.reserve,p.reload,p.progress,p.seq].every(Number.isFinite))
 }
 
-function startMatch(join, code, deliver) {
+// The host's browser runs the room. Quick play starts its match at once; a
+// private room first gathers players in a lobby, where the host picks the map
+// and everyone their side, and starts the match for everyone together.
+function openRoom(join, code, deliver) {
   const practice = join.mode === 'quick'
-  const Mode = maps[join.map].zombie ? ZombieMatch : Match
-  const match = new Mode(join.map, practice || join.bots !== false)
-  const host = match.addHuman(join.name, join.weapon, join.side)
+  let map = join.map, bots = practice || join.bots !== false, match = null, loop = null, nextMember = 1
+  const member = (name, weapon, conn) => ({id:String(nextMember++), name:safeName(name), weapon, side:'red', conn, player:null})
+  const host = member(join.name, join.weapon, null)
+  if (oneOf(join.side,SIDES)) host.side = join.side
+  const members = [host]
   const guests = new Set()
-  function welcome(player) {
-    return JSON.stringify({type:'welcome', id:player.id, code, map:join.map,
-      mode:practice ? 'practice' : 'create', bots:match.bots})
+  const sendTo = (m, data) => m.conn ? m.conn.open && m.conn.send(data) : deliver(data)
+  function announce() {
+    const list = members.map(m => ({id:m.id, name:m.name, side:m.side}))
+    for (const m of members) {
+      sendTo(m, JSON.stringify({type:'room', code, map, bots, capacity:capacityOf(map), you:m.id, host:host.id, members:list}))
+    }
+  }
+  function welcome(m) {
+    sendTo(m, JSON.stringify({type:'welcome', id:m.player.id, code, map, mode:practice ? 'practice' : 'create', bots:match.bots}))
+    sendTo(m, JSON.stringify(match.state()))
+  }
+  function full(conn) {
+    conn.send(JSON.stringify({type:'error', message:'房間已滿，最多 '+(match ? match.capacity : capacityOf(map))+' 人'}))
+  }
+  function begin() {
+    const Mode = maps[map].zombie ? ZombieMatch : Match
+    match = new Mode(map, bots)
+    const teams = !maps[map].zombie
+    for (const m of members) {
+      m.player = match.addHuman(m.name, m.weapon, m.side, teams)
+      if (m.player) welcome(m)
+      else if (m.conn) full(m.conn)
+    }
+    let frame = 0, next = performance.now()
+    loop = setInterval(() => {
+      const now = performance.now()
+      next = Math.max(next,now-100)
+      while (next <= now) {
+        next += STEP * 1000
+        match.tick()
+        for (const shot of match.shots) broadcast(shot)
+        if (++frame % 3 === 0) broadcast(match.state())
+      }
+    },STEP*1000)
+  }
+  // Lobby requests: anyone may switch sides, only the host sets up and starts.
+  function lobby(m, msg) {
+    if (msg?.type === 'side' && oneOf(msg.side,SIDES) && m.side !== msg.side) {
+      if (members.filter(x => x.side === msg.side).length >= MAX_PLAYERS / 2) return
+      m.side = msg.side
+      announce()
+    } else if (m === host && msg?.type === 'setup') {
+      if (typeof msg.map === 'string' && Object.hasOwn(maps,msg.map) && members.length <= capacityOf(msg.map)) map = msg.map
+      if (typeof msg.bots === 'boolean') bots = msg.bots
+      announce()
+    } else if (m === host && msg?.type === 'start') begin()
   }
   function receive(player,msg,reply) {
     if (msg?.type === 'input') match.input(player,msg)
@@ -70,14 +132,18 @@ function startMatch(join, code, deliver) {
   }
   function accept(conn) {
     if (conn.label !== prefix || conn.serialization !== 'raw') return conn.close()
-    let player, count = 0, since = performance.now(), closed = false
+    let guest = null, count = 0, since = performance.now(), closed = false
     const deadline = setTimeout(disconnect, 12000)
     function disconnect() {
       if (closed) return
       closed = true
       clearTimeout(deadline)
       guests.delete(conn)
-      if (player) match.removeHuman(player)
+      if (guest?.player) match.removeHuman(guest.player)
+      else if (guest && !match && members.includes(guest)) {
+        members.splice(members.indexOf(guest),1)
+        announce()
+      }
       conn.close()
     }
     conn.on('error',disconnect)
@@ -88,17 +154,26 @@ function startMatch(join, code, deliver) {
       if (now - since > 1000) { since = now; count = 0 }
       const msg = unpack(data,4096)
       if (++count > 240 || !msg) return disconnect()
-      if (player) return receive(player,msg,raw => conn.send(raw))
+      if (guest?.player) return receive(guest.player,msg,raw => conn.send(raw))
+      if (guest) return match ? undefined : lobby(guest,msg)
       if (msg.type !== 'join' || msg.mode !== 'join' || msg.code !== code) return disconnect()
-      player = match.addHuman(msg.name,msg.weapon)
-      if (!player) {
-        conn.send(JSON.stringify({type:'error',message:'房間已滿，最多 '+match.capacity+' 人'}))
-        return
+      const next = member(msg.name, msg.weapon, conn)
+      if (match) {
+        next.player = match.addHuman(msg.name,msg.weapon)
+        if (!next.player) return full(conn)
+        clearTimeout(deadline)
+        guest = next
+        guests.add(conn)
+        return welcome(guest)
       }
+      if (members.length >= capacityOf(map)) return full(conn)
       clearTimeout(deadline)
+      guest = next
+      const reds = members.filter(m => m.side === 'red').length
+      guest.side = reds > members.length - reds ? 'blue' : 'red'
+      members.push(guest)
       guests.add(conn)
-      conn.send(welcome(player))
-      conn.send(JSON.stringify(match.state()))
+      announce()
     })
   }
   function broadcast(message) {
@@ -108,21 +183,20 @@ function startMatch(join, code, deliver) {
       if (conn.open && conn.dataChannel?.bufferedAmount < 65536) conn.send(data)
     }
   }
-  let frame = 0, next = performance.now()
-  const loop = setInterval(() => {
-    const now = performance.now()
-    next = Math.max(next,now-100)
-    while (next <= now) {
-      next += STEP * 1000
-      match.tick()
-      for (const shot of match.shots) broadcast(shot)
-      if (++frame % 3 === 0) broadcast(match.state())
-    }
-  },STEP*1000)
   return {
-    begin() { deliver(welcome(host)); broadcast(match.state()) },
-    input(data) { receive(host,unpack(data,4096),deliver) },
-    stop() { clearInterval(loop) },
+    begin() { practice ? begin() : announce() },
+    input(data) {
+      const msg = unpack(data,4096)
+      if (host.player) receive(host.player,msg,deliver)
+      else if (!match) lobby(host,msg)
+    },
+    // Closing a lobby sends everyone back to the menu with a reason.
+    stop() {
+      clearInterval(loop)
+      if (match) return
+      for (const conn of guests) if (conn.open) conn.send(JSON.stringify({type:'error', message:'房主已解散房間'}))
+    },
+    get gathering() { return !match },
     accept
   }
 }
@@ -149,8 +223,11 @@ export function pageSocket() {
       if (socket.readyState === 3) return
       socket.readyState = 3
       clearTimeout(reconnect)
+      const notice = simulation?.gathering
       simulation?.stop()
-      peer?.destroy()
+      const old = peer
+      if (notice) setTimeout(() => old?.destroy(), 400)
+      else old?.destroy()
       socket.onclose?.()
     }
   }
@@ -162,7 +239,7 @@ export function pageSocket() {
     socket.close()
   }
   function host(join,code) {
-    simulation = startMatch(join,code,deliver)
+    simulation = openRoom(join,code,deliver)
     welcomed = true
     simulation.begin()
   }
@@ -180,13 +257,24 @@ export function pageSocket() {
       if (client !== peer || socket.readyState !== 1 || simulation || channel) return
       if (creating) return host(join,code)
       channel = client.connect(prefix + code, {label:prefix, serialization:'raw', reliable:true})
+      let gathered = false
+      const lost = () => fail(gathered && !welcomed ? '房主已離開，房間已解散' : noRoom)
       channel.on('open',() => channel.send(JSON.stringify(join)))
-      channel.on('error',() => fail(noRoom))
-      channel.on('close',() => fail(noRoom))
+      channel.on('error',lost)
+      channel.on('close',lost)
       channel.on('data',data => {
         const msg = unpack(data,16384)
         if (!welcomed) {
-          if (msg?.type === 'error') return fail('房間已滿，無法加入')
+          if (msg?.type === 'error') {
+            const text = typeof msg.message === 'string' && msg.message.length <= 40 && validName(msg.message)
+            return fail(text ? msg.message : '房間已滿，無法加入')
+          }
+          // Waiting in the host's lobby until they start the match.
+          if (msg?.type === 'room') {
+            if (!validRoom(msg,code)) return fail(noRoom)
+            gathered = true
+            return deliver(data)
+          }
           if (msg?.type !== 'welcome' || msg.code !== code || !validId(msg.id) || typeof msg.map !== 'string'
               || !Object.hasOwn(maps,msg.map) || msg.mode !== 'create') return fail(noRoom)
           welcomed = true

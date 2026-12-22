@@ -1,11 +1,17 @@
 import { eyeHeight, slotFor, WEAPONS } from '../shared.js'
 import { clearPath, distance } from './geometry.js'
 import { navGrid, fieldTo, steer } from './grid.js'
+import { TIMES, RITE, inChamber } from '../crypt.js'
 
-// Bots wait this long before one of them disturbs the tomb, so human players
-// get to explore and be frightened first.
-export const TAKE_AFTER = 150
+// A bot shoots the bell this long into the wait, so human players get the
+// first chance to ring it.
+export const RING_AFTER = 12
+// Seconds into the sealed fight before bots focus the undead monk.
+export const FOCUS = 3.5
 const feral = q => (q.role === 'zombie' || q.role === 'king') && q.hp > 0
+// While the seal stands, the living and the dead on either side of it can
+// see each other but never meet.
+const parted = (match, p, q) => match.seal === 'up' && inChamber(match.map, p) !== inChamber(match.map, q)
 
 function sees(match, p, q, range) {
   const d = distance(p, q)
@@ -49,13 +55,31 @@ function heading(p, target) {
   return target ? Math.atan2(p.x - target.x, p.z - target.z) : p.yaw
 }
 
+// Step away from close zombies and from crewmates who are turning.
+function evade(match, p, goal, toward) {
+  const threat = match.players.filter(q => ((feral(q) && q.down <= 0) || (q.role === 'bitten' && q !== p)) && !parted(match, p, q))
+    .reduce((best, q) => {
+      const d = distance(p, q)
+      return d < (q.role === 'bitten' ? 4.5 : 5.5) && d < best.d ? { q, d } : best
+    }, { q: null, d: Infinity }).q
+  if (p.role !== 'human' || !threat) return null
+  const d = Math.max(0.1, distance(p, threat))
+  const away = { x: p.x + (p.x - threat.x) / d * 4 + (toward.x - p.x) * 0.15, z: p.z + (p.z - threat.z) / d * 4 + (toward.z - p.z) * 0.15 }
+  return clearPath(match.map, p, away, 0.36, p.y + 0.5, p.y + 0.5) ? away : null
+}
+
 export function survivor(match, p, dt) {
   const brain = p.brain
   timers(brain, dt)
-  const spec = match.map.zombie, grid = navGrid(match.map)
+  const spec = match.map.zombie, grid = navGrid(match.map), stage = match.stage
   if (brain.scan <= 0 || (brain.enemy && !feral(brain.enemy))) {
     let enemy = null, nearest = 15
-    for (const q of match.players) {
+    // In the sealed chamber, the undead monk holds the seal. Once the first
+    // panic passes, bots shoot him first.
+    const calm = match.elapsed - match.riteAt > FOCUS
+    const monk = stage === 'fight' && calm && match.players.find(q => q.master === 'monk' && feral(q) && q.down <= 0)
+    if (monk && sees(match, p, monk, 26)) enemy = monk
+    else for (const q of match.players) {
       if (!feral(q) || q.down > 0) continue
       const d = distance(p, q)
       if (d < nearest && sees(match, p, q, d + 0.1)) {
@@ -67,31 +91,62 @@ export function survivor(match, p, dt) {
     brain.enemy = enemy
     brain.scan = 0.15
   }
-  const enemy = p.role === 'human' && brain.enemy && feral(brain.enemy) ? brain.enemy : null
-  let goal = null, dist = null, use = false, pace = 0.85, sprint = false
+  // Nobody fires while the king rises: he cannot be hurt yet.
+  const enemy = p.role === 'human' && stage !== 'rising' && brain.enemy && feral(brain.enemy) ? brain.enemy : null
+  let goal = null, dist = null, use = false, pace = 0.85, sprint = false, look = null, mark = null
   const t = match.treasure
-  if (match.stage === 'explore') {
-    const routes = spec.routes, lane = p.spawn % routes.length, route = routes[lane]
-    brain.leg ??= 0
-    const crew = match.players.filter(q => q.bot && q.role === 'human').sort((a, b) => a.spawn - b.spawn)
-    if (!t.carrier && match.elapsed > TAKE_AFTER && crew[0] === p) {
+  const crew = match.crew.filter(q => q.bot && q.role === 'human').sort((a, b) => a.spawn - b.spawn)
+  if (stage === 'bell' || stage === 'arrival') {
+    // Wait in front of the arch, then watch the masters arrive.
+    const k = p.spawn % spec.crowd.length
+    goal = spec.crowd[k]
+    dist = fieldTo(grid, 'crowd' + k, goal)
+    pace = 0.6
+    look = stage === 'bell' ? spec.bell : { x: 0, z: 30 }
+    const bell = spec.bell
+    if (stage === 'bell' && crew[0] === p && TIMES.bell - match.time > RING_AFTER) {
+      const eye = p.y + eyeHeight(p)
+      if (distance(p, bell) < 18 && clearPath(match.map, p, bell, 0, eye, bell.y)) mark = bell
+      else {
+        goal = spec.crowd[2]
+        dist = fieldTo(grid, 'crowd2', goal)
+      }
+    }
+  } else if (stage === 'explore' || stage === 'rising') {
+    // Follow the masters into the burial chamber and spread out there.
+    // Anyone shut out by the seal waits at the north door.
+    const k = p.spawn % spec.posts.length
+    goal = spec.posts[k]
+    dist = fieldTo(grid, 'post' + k, goal)
+    if (match.seal === 'up' && !inChamber(match.map, p)) {
+      goal = { x: (p.spawn % 3 - 1) * 1.6, z: -45 }
+      dist = fieldTo(grid, 'door' + (p.spawn % 3), goal)
+    }
+    pace = 0.9
+    look = stage === 'rising' ? spec.king.leap : spec.treasure
+    const inside = crew.filter(q => inChamber(match.map, q))
+    if (stage === 'explore' && match.seal === 'up' && !t.carrier && inside[0] === p && match.elapsed - match.sealedAt > RITE.take) {
       goal = { x: spec.treasure.x, z: spec.treasure.z + 1.25 }
       dist = fieldTo(grid, 'altar', goal)
       use = distance(p, spec.treasure) <= spec.treasure.r - 0.25
-    } else if (brain.leg < route.length) {
-      goal = route[brain.leg]
-      dist = fieldTo(grid, 'route' + lane + ':' + brain.leg, goal)
-      if (distance(p, goal) < 1.7) {
-        brain.leg++
-        brain.wait = 0.8 + Math.random() * 2.6
-        brain.look = p.yaw + (Math.random() - 0.5) * 3
-      }
-    } else {
-      const post = spec.posts[p.spawn % spec.posts.length]
-      goal = post
-      dist = fieldTo(grid, 'post' + (p.spawn % spec.posts.length), post)
     }
-    pace = 0.62
+  } else if (stage === 'fight' && (p.role === 'human' || p.role === 'bitten')) {
+    // Sealed in with the dead: hold the chamber. Those shut out wait at the
+    // north door and shoot through the seal.
+    if (inChamber(match.map, p)) {
+      const k = p.spawn % spec.posts.length
+      goal = spec.posts[k]
+      dist = fieldTo(grid, 'post' + k, goal)
+    } else {
+      goal = { x: (p.spawn % 3 - 1) * 1.6, z: -45 }
+      dist = fieldTo(grid, 'door' + (p.spawn % 3), goal)
+    }
+    pace = 0.8
+    const away = evade(match, p, goal, goal)
+    if (away) {
+      goal = away
+      dist = null
+    }
   } else if (p.role === 'human' || p.role === 'bitten') {
     const pad = spec.heli, angle = p.spawn / 12 * Math.PI * 2
     goal = match.stage === 'board' || p.role === 'bitten' ? pad :
@@ -99,25 +154,25 @@ export function survivor(match, p, dt) {
     dist = fieldTo(grid, 'heli', pad)
     sprint = !enemy || distance(p, enemy) > 11
     pace = p.role === 'bitten' ? 0.5 : 1
-    // Back away from close zombies and from crewmates who are turning.
-    const threat = match.players.filter(q => (feral(q) && q.down <= 0) || (q.role === 'bitten' && q !== p))
-      .reduce((best, q) => {
-        const d = distance(p, q)
-        return d < (q.role === 'bitten' ? 4.5 : 5.5) && d < best.d ? { q, d } : best
-      }, { q: null, d: Infinity }).q
-    if (p.role === 'human' && threat && match.stage !== 'board') {
-      const d = Math.max(0.1, distance(p, threat))
-      const away = { x: p.x + (p.x - threat.x) / d * 4 + (pad.x - p.x) * 0.15, z: p.z + (p.z - threat.z) / d * 4 + (pad.z - p.z) * 0.15 }
-      if (clearPath(match.map, p, away, 0.36, p.y + 0.5, p.y + 0.5)) {
-        goal = away
-        dist = null
-      }
+    const away = match.stage !== 'board' && evade(match, p, goal, pad)
+    if (away) {
+      goal = away
+      dist = null
     }
   }
-  const resting = match.stage === 'explore' && brain.wait > 0 && !use
-  const target = !resting && !use && goal && distance(p, goal) > 0.6 ? (dist ? travel(match, p, dist, goal) : goal) : null
+  const target = !use && goal && distance(p, goal) > 0.6 ? (dist ? travel(match, p, dist, goal) : goal) : null
   brain.moving = !!target
-  let yaw = resting ? brain.look ?? p.yaw : heading(p, target), pitch = 0, fire = false
+  let yaw = target ? heading(p, target) : look ? heading(p, look) : p.yaw, pitch = 0, fire = false
+  if (mark) {
+    // Ring the bell: aim at it and fire a few rounds.
+    const d = Math.max(1, distance(p, mark))
+    yaw = heading(p, mark) + (Math.random() - 0.5) * 0.03
+    pitch = Math.atan2(mark.y - p.y - eyeHeight(p), d) + (Math.random() - 0.5) * 0.03
+    if (brain.react <= 0 && p.ammo > 0 && !p.reload) {
+      fire = true
+      brain.react = 0.35
+    }
+  }
   if (enemy) {
     const d = Math.max(1, distance(p, enemy))
     const aim = enemy.y + eyeHeight(enemy) - (enemy.king ? 0.05 : 0.12)
@@ -140,6 +195,17 @@ export function survivor(match, p, dt) {
   }
 }
 
+// The masters run for the burial chamber, each to a post around the coffin.
+export function master(match, p, dt) {
+  const brain = p.brain
+  timers(brain, dt)
+  const post = match.post(p)
+  const target = distance(p, post) > 0.25 ? travel(match, p, fieldTo(navGrid(match.map), 'master:' + p.master, post), post) : null
+  brain.moving = !!target
+  const yaw = target ? heading(p, target) : p.yaw
+  return { ...drive(p, target, yaw, 1), yaw, pitch: 0, sprint: true }
+}
+
 export function undead(match, p, dt) {
   const brain = p.brain
   timers(brain, dt)
@@ -151,9 +217,9 @@ export function undead(match, p, dt) {
   if (brain.scan <= 0 || (brain.prey && brain.prey.role !== 'human')) {
     let prey = null, nearest = 15
     const carrier = p.king && match.players.find(q => q.id === match.treasure.carrier && q.role === 'human')
-    if (carrier && sees(match, p, carrier, 22)) prey = carrier
+    if (carrier && sees(match, p, carrier, 22) && !parted(match, p, carrier)) prey = carrier
     else for (const q of match.players) {
-      if (q.role !== 'human') continue
+      if (q.role !== 'human' || parted(match, p, q)) continue
       const d = distance(p, q)
       if (d < nearest && sees(match, p, q, d + 0.1)) {
         nearest = d

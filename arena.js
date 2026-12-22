@@ -7,6 +7,8 @@ import {$,isGun} from './ui.js'
 import {maps} from './maps.js'
 import {nightfall} from './nightfall.js'
 import {sounds} from './dread.js'
+import {createPost,graphicsTier,pixelRatio,anisotropyFor,installToneCurve} from './post.js'
+import {setLook} from './models/look.js'
 
 const {damp,clamp}=T.MathUtils
 const vec=(...args)=>new T.Vector3(...args)
@@ -51,7 +53,7 @@ function createEffects(scene) {
     const dots=new T.Points(geometry,new T.PointsMaterial({color,size,depthWrite:false}))
     dots.frustumCulled=false
     scene.add(dots)
-    return {geometry,points,list:[]}
+    return {geometry,points,list:[],material:dots.material}
   })
   let traces=[]
   const random=()=>Math.random()-.5
@@ -83,7 +85,12 @@ function createEffects(scene) {
     lines.setDrawRange(0,traces.length*2)
     ends.needsUpdate=true
   }
-  return {impact,update}
+  // Sparks and tracers run hot on 'high' so the bloom picks them up.
+  function glow(hdr){
+    kinds[0].material.color.setHex(0xffcf69).multiplyScalar(hdr?2.6:1)
+    strokes.material.color.setHex(0xffdb99).multiplyScalar(hdr?2:1)
+  }
+  return {impact,update,glow}
 }
 function ordnance(scene,effects) {
   const flying=new Map(), bursts=[]
@@ -160,11 +167,26 @@ function ordnance(scene,effects) {
 function soldierActor(team) {
   const soldier=createSoldier(team)
   return {kind:team,root:soldier.root,fire:w=>soldier.fire(w),hurt(){},dispose:()=>soldier.dispose(),
-    update:(dt,p,moving)=>soldier.update(dt,{moving,crouch:p.crouch,pitch:p.pitch,dead:p.hp<=0,weapon:p.weapon})}
+    update:(dt,p,moving)=>soldier.update(dt,{moving,crouch:p.crouch,pitch:p.pitch,dead:p.hp<=0,weapon:p.weapon,grounded:!p.vy})}
+}
+// Every texture the world samples, so the tier can raise its filtering.
+function worldTextures(scene) {
+  const found=new Set()
+  scene.traverse(o=>{
+    if(!o.material)return
+    for(const m of Array.isArray(o.material)?o.material:[o.material]){
+      for(const value of Object.values(m))if(value?.isTexture&&!value.isDataTexture&&!value.isRenderTargetTexture)found.add(value)
+    }
+  })
+  return [...found]
 }
 export function arena(room,profile) {
+  installToneCurve()
   const renderer=new T.WebGLRenderer({canvas:$('view'),antialias:true,powerPreference:'high-performance'})
   renderer.autoClear=false
+  // One tone curve for every tier, applied by the materials as they draw; the
+  // 'high' finishing pass adds bloom on top of the toned frame.
+  renderer.toneMapping=T.CustomToneMapping
   const scene=new T.Scene()
   const camera=new T.PerspectiveCamera(70,1,.055,320)
   const map=maps[room.map]
@@ -175,6 +197,11 @@ export function arena(room,profile) {
   scene.add(item.root)
   const hand=createViewModel()
   const actors=new Map()
+  let tier=graphicsTier(profile)
+  const post=createPost(renderer,{graphics:tier,map:room.map})
+  renderer.toneMappingExposure=post.look.exposure
+  setLook(room.map)
+  const textures=worldTextures(scene)
   // Zombie mode adds the tomb's events, the undead and the helicopter.
   const night=map.zombie?nightfall({scene,camera,world,map,renderer,hud:$('hud'),mobile:matchMedia('(pointer:coarse)').matches}):null
   let bob=0, foot=0, viewId, eye=1.6, clock=0
@@ -182,10 +209,33 @@ export function arena(room,profile) {
     const a=actors.get(id)
     return a?{x:a.root.position.x,y:a.root.position.y,z:a.root.position.z,yaw:a.root.rotation.y}:null
   }
+  // 'low' drops shadows, 'medium' keeps today's resolution rule and filtering,
+  // 'high' adds the finishing pass (bloom, sharpen, grade) and follows the
+  // device pixel ratio.
+  function applyTier(next,initial){
+    const changed=next!==tier
+    tier=next
+    post.setTier(tier)
+    effects.glow(post.enabled)
+    const shadows=tier!=='low'
+    if(renderer.shadowMap.enabled!==shadows){
+      renderer.shadowMap.enabled=shadows
+      if(!initial)scene.traverse(o=>{for(const m of [o.material].flat())if(m)m.needsUpdate=true})
+    }
+    const anisotropy=anisotropyFor(renderer,tier)
+    for(const texture of textures){
+      if(texture.anisotropy===anisotropy)continue
+      texture.anisotropy=anisotropy
+      if(!initial&&changed&&texture.image)texture.needsUpdate=true
+    }
+  }
+  applyTier(tier,true)
   function resize(){
-    const scale=Math.min(profile.quality,Math.sqrt(3800000/(innerWidth*innerHeight)))
-    renderer.setPixelRatio(scale)
+    const next=graphicsTier(profile)
+    if(next!==tier)applyTier(next,false)
+    renderer.setPixelRatio(pixelRatio(profile,tier))
     renderer.setSize(innerWidth,innerHeight,false)
+    post.resize()
     hand.camera.aspect=camera.aspect=innerWidth/innerHeight
     hand.camera.updateProjectionMatrix()
     camera.updateProjectionMatrix()
@@ -208,6 +258,7 @@ export function arena(room,profile) {
       effects.impact(tip,vec(event.x,event.y,event.z),false,bleeds)
       if(bleeds)target.hurt()
       gunshot(event.weapon,local?0:dist,local?0:pan)
+      night?.shot?.(event,shooter)
     }else if(event.weapon==='claw'){
       const level=local?1:1/(1+dist*.2)
       if(event.hit){
@@ -312,12 +363,15 @@ export function arena(room,profile) {
     grenades.update(dt,state.grenades||[])
     effects.update(dt)
     hand.update(dt,{weapon:player.weapon,aim,moving,sprint,crouch:player.crouch,reload:player.reload,swayX,swayY,shade:night?(player.role==='zombie'?.34:.45):1})
+    // The finishing pass runs on the whole frame, view model included.
+    post.begin()
     renderer.clear()
     renderer.render(scene,camera)
     if(player.hp && !escaped && !(player.weapon==='sniper'&&aim>.8)){
       renderer.clearDepth()
       renderer.render(hand.scene,hand.camera)
     }
+    post.end()
   }
   function dispose(){
     for(const actor of actors.values())actor.dispose()
@@ -325,6 +379,7 @@ export function arena(room,profile) {
     hand.dispose()
     grenades.dispose()
     world.dispose()
+    post.dispose()
     scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose()})
     renderer.dispose()
   }

@@ -63,16 +63,20 @@ export function parts(detail = false) {
   function ring(color, x, y, z, radius, thickness, ...rotation) {
     add(new T.TorusGeometry(radius, thickness, 8, detail ? 40 : 16), color, x, y, z, ...rotation)
   }
-  function mesh(parent, material) {
-    const geometry = mergeGeometries(pieces)
+  // The merged pieces in metres, without a mesh, for callers that skin or batch them.
+  function geometry() {
+    const merged = mergeGeometries(pieces)
     pieces.forEach(g => g.dispose())
     pieces.length = 0
-    geometry.scale(0.001, 0.001, 0.001)
-    const m = new T.Mesh(geometry, material)
+    merged.scale(0.001, 0.001, 0.001)
+    return merged
+  }
+  function mesh(parent, material) {
+    const m = new T.Mesh(geometry(), material)
     parent.add(m)
     return m
   }
-  return {add, box, rod, oval, ring, mesh}
+  return {add, box, rod, oval, ring, mesh, geometry}
 }
 
 export function release(root) {

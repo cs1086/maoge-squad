@@ -434,7 +434,7 @@ export function haunt({ scene, camera, world, map, hud }) {
   function update(dt, state, me) {
     clock += dt
     const live = state.phase === 'live'
-    if (round !== state.round || (state.zombie?.stage === 'explore' && state.phase === 'warmup' && fired.size)) {
+    if (round !== state.round || (state.phase === 'warmup' && fired.size)) {
       round = state.round
       reset()
     }
@@ -442,7 +442,8 @@ export function haunt({ scene, camera, world, map, hud }) {
       if (!running[i].update(dt)) running.splice(i, 1)[0].dispose()
     }
     const human = me.role === 'human' || me.role === 'bitten'
-    const explore = state.zombie?.stage === 'explore'
+    // Scares wait for the dead to wake: in the graveyard and the quiet tomb.
+    const explore = state.zombie?.stage === 'explore' || state.zombie?.stage === 'bell'
     if (live && explore && me.role === 'human') {
       for (const s of map.scares) {
         if (fired.has(s.id)) continue

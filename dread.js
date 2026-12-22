@@ -340,6 +340,194 @@ export const sounds = {
     filtered(v, 'lowpass', 220, 2, v.t, 1.8, 0.8, 140, 0.3)
     filtered(v, 'bandpass', 1200, 4, v.t, 1.6, 0.15)
   },
+
+  // The exorcists' entrance and rite.
+  // A great bronze temple bell: a wooden strike, then inharmonic partials
+  // that beat against each other for a long time.
+  toll(level = 1, pan = 0) {
+    const v = voice(level, pan, 0.7)
+    if (!v) return
+    filtered(v, 'lowpass', 900, 1, v.t, 0.12, 0.7, 300, 0.002)
+    for (const [ratio, amp, decay] of [[0.5, 0.32, 9], [1, 0.4, 7.5], [1.006, 0.25, 7.5], [1.19, 0.2, 5.5], [1.56, 0.16, 4.5], [2.0, 0.12, 3.8], [2.51, 0.07, 2.6], [3.24, 0.05, 1.8], [4.1, 0.03, 1.2]]) {
+      const osc = v.ctx.createOscillator(), g = v.ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.value = 98 * ratio
+      g.gain.setValueAtTime(0.0001, v.t)
+      g.gain.linearRampToValueAtTime(amp, v.t + 0.008)
+      g.gain.exponentialRampToValueAtTime(0.0001, v.t + decay)
+      osc.connect(g).connect(v.gain)
+      osc.start(v.t)
+      osc.stop(v.t + decay + 0.1)
+    }
+  },
+  // Light from heaven: a choir swelling on an open fifth with a shimmer above.
+  heaven(level = 0.5) {
+    const v = voice(level, 0, 0.9)
+    if (!v) return
+    const formant = v.ctx.createBiquadFilter(), g = v.ctx.createGain()
+    formant.type = 'bandpass'
+    formant.frequency.value = 900
+    formant.Q.value = 0.9
+    g.gain.setValueAtTime(0.0001, v.t)
+    g.gain.linearRampToValueAtTime(0.5, v.t + 1.8)
+    g.gain.setValueAtTime(0.5, v.t + 4.2)
+    g.gain.exponentialRampToValueAtTime(0.0001, v.t + 7.5)
+    formant.connect(g).connect(v.gain)
+    for (const f of [220, 220.8, 329.6, 330.5, 440, 554.4, 659.3]) {
+      const osc = v.ctx.createOscillator()
+      osc.type = 'sawtooth'
+      osc.frequency.value = f
+      osc.connect(formant)
+      osc.start(v.t)
+      osc.stop(v.t + 7.6)
+    }
+    for (let i = 0; i < 14; i++) tone(v, 'sine', 1760 + Math.random() * 1900, v.t + 0.6 + i * 0.36, 0.9, 0.025, undefined, 0.05)
+  },
+  // The wooden fish of Buddhist chanting.
+  muyu(level = 0.5, pan = 0) {
+    const v = voice(level, pan, 0.5)
+    if (!v) return
+    tone(v, 'sine', 640, v.t, 0.1, 0.8, 560, 0.001)
+    tone(v, 'sine', 1290, v.t, 0.05, 0.25, 1100, 0.001)
+    filtered(v, 'bandpass', 900, 6, v.t, 0.05, 0.5)
+  },
+  // The Taoist's small brass hand bell.
+  handbell(level = 0.4, pan = 0) {
+    const v = voice(level, pan, 0.6)
+    if (!v) return
+    for (let i = 0; i < 4; i++) {
+      const start = v.t + i * 0.09
+      for (const [f, a] of [[2380, 0.22], [3910, 0.1], [5640, 0.05]]) tone(v, 'sine', f, start, 1.2, a, f * 0.995, 0.002)
+    }
+  },
+  // Air torn by a blade or a flying sword.
+  whoosh(level = 0.5, pan = 0, duration = 0.5) {
+    const v = voice(level, pan, 0.3)
+    if (!v) return
+    filtered(v, 'bandpass', 500, 1.4, v.t, duration, 0.7, 2600, duration * 0.4)
+  },
+  // Sword qi: a whoosh with a bright ring.
+  qi(level = 0.7, pan = 0) {
+    const v = voice(level, pan, 0.5)
+    if (!v) return
+    filtered(v, 'bandpass', 1200, 2, v.t, 0.35, 0.6, 5200, 0.03)
+    tone(v, 'sine', 2960, v.t + 0.05, 0.7, 0.12, 2400, 0.004)
+    tone(v, 'triangle', 1480, v.t + 0.05, 0.5, 0.1, 1250, 0.004)
+  },
+  // A motorbike coming up the road, the hard brake and the idle that dies.
+  motorbike(level = 0.8) {
+    const v = voice(level, 0, 0.3)
+    if (!v) return
+    const { ctx } = v, t = v.t
+    const engine = ctx.createOscillator(), sub = ctx.createOscillator()
+    const shaper = ctx.createWaveShaper(), low = ctx.createBiquadFilter(), g = ctx.createGain()
+    shaper.curve = v.b.curve
+    low.type = 'lowpass'
+    low.frequency.setValueAtTime(500, t)
+    low.frequency.linearRampToValueAtTime(1500, t + 2.6)
+    low.frequency.linearRampToValueAtTime(420, t + 3.6)
+    engine.type = 'sawtooth'
+    sub.type = 'square'
+    const rev = [[0, 38], [0.9, 72], [1.4, 64], [2.2, 96], [2.9, 82], [3.4, 46], [3.9, 31], [4.4, 26]]
+    engine.frequency.setValueAtTime(38, t)
+    sub.frequency.setValueAtTime(19, t)
+    for (const [at, f] of rev) {
+      engine.frequency.linearRampToValueAtTime(f, t + at)
+      sub.frequency.linearRampToValueAtTime(f / 2, t + at)
+    }
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.linearRampToValueAtTime(0.25, t + 0.6)
+    g.gain.linearRampToValueAtTime(0.6, t + 2.6)
+    g.gain.linearRampToValueAtTime(0.45, t + 3.6)
+    g.gain.setValueAtTime(0.4, t + 4.3)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 4.9)
+    engine.connect(shaper)
+    sub.connect(shaper)
+    shaper.connect(low).connect(g).connect(v.gain)
+    for (const o of [engine, sub]) { o.start(t); o.stop(t + 5) }
+    // Tyres skidding on gravel.
+    filtered(v, 'bandpass', 2200, 1.6, t + 2.85, 0.75, 0.35, 900, 0.04)
+  },
+  // An iron gate: a struck grille, then the chain rattling to the floor.
+  clang(level = 0.8, pan = 0) {
+    const v = voice(level, pan, 0.7)
+    if (!v) return
+    for (const [f, a] of [[212, 0.3], [341, 0.25], [517, 0.18], [1033, 0.1], [1721, 0.06]]) tone(v, 'triangle', f, v.t, 1.4, a, f * 0.99, 0.002)
+    filtered(v, 'highpass', 3000, 0.8, v.t, 0.15, 0.4)
+    for (let i = 0; i < 9; i++) {
+      const start = v.t + 0.25 + i * (0.06 + Math.random() * 0.08)
+      filtered(v, 'bandpass', 3000 + Math.random() * 3000, 8, start, 0.05, 0.25 * (1 - i / 10))
+    }
+  },
+  // The monk's mantra: six chanted syllables over a drone, closed by a gong.
+  chant(level = 0.6, pan = 0, gap = 0.36) {
+    const v = voice(level, pan, 0.8)
+    if (!v) return
+    const { ctx } = v
+    const drone = ctx.createOscillator(), mouth = ctx.createBiquadFilter(), g = ctx.createGain()
+    drone.type = 'sawtooth'
+    drone.frequency.value = 98
+    mouth.type = 'bandpass'
+    mouth.Q.value = 3
+    const vowels = [700, 420, 820, 560, 650, 380]
+    g.gain.setValueAtTime(0.0001, v.t)
+    vowels.forEach((f, i) => {
+      const at = v.t + i * gap
+      mouth.frequency.setTargetAtTime(f, at, 0.03)
+      g.gain.setTargetAtTime(0.45, at, 0.02)
+      g.gain.setTargetAtTime(0.12, at + gap * 0.7, 0.04)
+    })
+    g.gain.setTargetAtTime(0.0001, v.t + vowels.length * gap, 0.2)
+    drone.connect(mouth).connect(g).connect(v.gain)
+    drone.start(v.t)
+    drone.stop(v.t + vowels.length * gap + 1.2)
+    const end = v.t + vowels.length * gap
+    for (const [f, a] of [[110, 0.4], [164, 0.2], [231, 0.12], [329, 0.06]]) tone(v, 'sine', f, end, 3.5, a, f * 0.98, 0.003)
+  },
+  // Golden light breaking like glass, over a deep blast.
+  shatter(level = 1, pan = 0) {
+    const v = voice(level, pan, 0.8)
+    if (!v) return
+    filtered(v, 'highpass', 2400, 0.7, v.t, 0.9, 0.6)
+    tone(v, 'sine', 80, v.t, 1.2, 0.9, 30, 0.003)
+    for (let i = 0; i < 18; i++) tone(v, 'sine', 2200 + Math.random() * 5200, v.t + Math.random() * 0.7, 0.4, 0.05, undefined, 0.002)
+  },
+  // Corpse poison pouring from the king's mouth.
+  hiss(level = 0.6, pan = 0, duration = 2.4) {
+    const v = voice(level, pan, 0.5)
+    if (!v) return
+    filtered(v, 'highpass', 1800, 0.6, v.t, duration, 0.5, 900, 0.25)
+    filtered(v, 'lowpass', 300, 1, v.t, duration, 0.35, 120, 0.4)
+  },
+  // Gagging on the poison: a wet, gurgling throat.
+  choke(level = 0.6, pan = 0, pitch = 1) {
+    const v = voice(level, pan, 0.5)
+    if (!v) return
+    const { ctx } = v
+    const throat = ctx.createOscillator(), wobble = ctx.createOscillator(), depth = ctx.createGain()
+    const band = ctx.createBiquadFilter(), g = ctx.createGain()
+    throat.type = 'sawtooth'
+    throat.frequency.setValueAtTime(150 * pitch, v.t)
+    throat.frequency.exponentialRampToValueAtTime(85 * pitch, v.t + 1.6)
+    wobble.frequency.value = 17
+    depth.gain.value = 0.5
+    wobble.connect(depth).connect(g.gain)
+    band.type = 'bandpass'
+    band.frequency.value = 650
+    band.Q.value = 2.5
+    envelope(g.gain, v.t, 0.05, 0.5, 0.9, 0.7)
+    throat.connect(band).connect(g).connect(v.gain)
+    for (const node of [throat, wobble]) { node.start(v.t); node.stop(v.t + 1.8) }
+    filtered(v, 'bandpass', 420, 5, v.t + 0.2, 1.2, 0.3)
+  },
+  // A pump shotgun racked.
+  rack(level = 0.5, pan = 0) {
+    const v = voice(level, pan, 0.2)
+    if (!v) return
+    filtered(v, 'bandpass', 2500, 3, v.t, 0.06, 0.8)
+    filtered(v, 'bandpass', 1800, 3, v.t + 0.16, 0.07, 0.9)
+    tone(v, 'square', 180, v.t + 0.16, 0.05, 0.15, 120, 0.001)
+  },
 }
 
 // Persistent beds. Gains are set every frame from the scene state.
@@ -352,7 +540,7 @@ function loops(b) {
     g.connect(b.out)
     return g
   }
-  const wind = make(), drone = make(), rotor = make(), rotorPan = ctx.createStereoPanner()
+  const wind = make(), drone = make(), rotor = make(), seal = make(), rotorPan = ctx.createStereoPanner()
   const send = ctx.createGain()
   send.gain.value = 0.6
   drone.connect(send).connect(b.convolver)
@@ -409,17 +597,36 @@ function loops(b) {
   turbineGain.gain.value = 0.03
   turbine.connect(turbineGain).connect(rotorPan)
   rotorPan.connect(rotor)
-  for (const node of [air, lfo, ...droneNodes, rumble, blade, chopper, turbine]) node.start()
-  b.loops = { wind, drone, rotor, rotorPan, nodes: [air, lfo, ...droneNodes, rumble, blade, chopper, turbine] }
+  // The golden seal hums: a low fifth and a slow shimmer above it.
+  const sealSend = ctx.createGain()
+  sealSend.gain.value = 0.5
+  seal.connect(sealSend).connect(b.convolver)
+  const shimmer = ctx.createOscillator(), shimmerDepth = ctx.createGain(), sealTone = ctx.createGain()
+  shimmer.frequency.value = 0.31
+  shimmerDepth.gain.value = 0.35
+  sealTone.gain.value = 0.6
+  shimmer.connect(shimmerDepth).connect(sealTone.gain)
+  sealTone.connect(seal)
+  const hum = [[73.4, 0.5], [110, 0.28], [146.8, 0.14], [880, 0.025], [1318.5, 0.018]].map(([f, amp]) => {
+    const osc = ctx.createOscillator(), g = ctx.createGain()
+    osc.frequency.value = f
+    g.gain.value = amp
+    osc.connect(g).connect(sealTone)
+    return osc
+  })
+  const nodes = [air, lfo, ...droneNodes, rumble, blade, chopper, turbine, shimmer, ...hum]
+  for (const node of nodes) node.start()
+  b.loops = { wind, drone, rotor, seal, rotorPan, nodes }
   return b.loops
 }
 
 // Called every frame: outside 0..1, chase 0..1, rotor level and pan.
-export function ambience({ outside = 1, inside = 0, chase = 0, rotor = 0, rotorPan = 0, heart = 0 }) {
+export function ambience({ outside = 1, inside = 0, chase = 0, rotor = 0, rotorPan = 0, heart = 0, seal = 0 }) {
   const b = setup()
   if (!b) return
   const l = loops(b), now = b.ctx.currentTime
   l.wind.gain.setTargetAtTime(0.16 * outside, now, 0.5)
+  l.seal.gain.setTargetAtTime(0.16 * seal, now, 0.4)
   l.drone.gain.setTargetAtTime(0.28 * inside + 0.1 * chase, now, 0.8)
   l.rotor.gain.setTargetAtTime(rotor, now, 0.3)
   l.rotorPan.pan.setTargetAtTime(clamp(rotorPan), now, 0.1)
@@ -447,9 +654,9 @@ export function silence() {
   if (!old) return
   bus.loops = null
   const now = bus.ctx.currentTime
-  for (const key of ['wind', 'drone', 'rotor']) old[key].gain.setTargetAtTime(0, now, 0.2)
+  for (const key of ['wind', 'drone', 'rotor', 'seal']) old[key].gain.setTargetAtTime(0, now, 0.2)
   setTimeout(() => {
     for (const node of old.nodes) node.stop()
-    for (const key of ['wind', 'drone', 'rotor']) old[key].disconnect()
+    for (const key of ['wind', 'drone', 'rotor', 'seal']) old[key].disconnect()
   }, 1500)
 }

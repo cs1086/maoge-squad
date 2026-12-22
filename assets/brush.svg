@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="220" viewBox="0 0 1000 220" preserveAspectRatio="none">
+  <!-- A dry ink stroke behind the tomb's omens. -->
+  <filter id="b" x="-4%" y="-40%" width="108%" height="180%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency=".008 .07" numOctaves="4" seed="5" result="warp"/>
+    <feDisplacementMap in="SourceGraphic" in2="warp" scale="52" xChannelSelector="R" yChannelSelector="G" result="shape"/>
+    <feTurbulence type="fractalNoise" baseFrequency=".0016 .19" numOctaves="3" seed="9" result="streak"/>
+    <feColorMatrix in="streak" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 5.5 -1.9" result="dry"/>
+    <feComposite in="shape" in2="dry" operator="in"/>
+  </filter>
+  <path filter="url(#b)" fill="#050101" d="M26 92C180 58 520 50 980 74L968 150C690 176 300 178 44 152Z"/>
+</svg>

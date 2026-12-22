@@ -3,7 +3,7 @@ import { icon } from './ui.js'
 const drawings = {
   pause: 'M7 5h3v14H7zm7 0h3v14h-3z',
   scores: 'M3 4h18v16H3zM3 9h18M3 14.5h18M15 4v16',
-  fire: 'M3 16l5 5L21 8l1-6-6 1zM6 13l5 5M16 3l5 5',
+  fire: 'M9.5 9.6c0-3.1 1-5.4 2.5-7.1 1.5 1.7 2.5 4 2.5 7.1V17h-5zM8.4 17h7.2v4.5H8.4zM9.5 10.6h5',
   jump: 'M4 12l8-9 8 9m-8-9v14M4 21h16',
   crouch: 'M15 5a2.4 2.4 0 1 1 4.8 0 2.4 2.4 0 1 1-4.8 0M4 14l5-6 4 1 2 4h6M12 9l-4 6 8 1 2 5M9 15l-1 5H2',
   reload: 'M3 11a9 9 0 1 1 3 8M3 5v6h6',

@@ -180,6 +180,74 @@ export function furnish({ group, map, b, random, mats, mobile }) {
     }
   })
 
+  // The old bell tree right of the tomb road: a great gnarled trunk whose
+  // long low branch holds the bronze bell (public/rite.js hangs and swings
+  // it), red prayer ribbons, talismans and an incense burner with a candle.
+  const hang = map.zombie?.bell
+  if (hang?.tree) {
+    const { x, z } = hang.tree
+    const r = seeded(1717), old = 0x4a3f33
+    let p = v(x, -0.4, z), radius = 0.66
+    for (const next of [v(x + 0.12, 1.2, z - 0.06), v(x - 0.04, 2.4, z + 0.12), v(x - 0.2, 3.5, z + 0.22), v(x - 0.1, 4.6, z + 0.1)]) {
+      limb(wood, old, p, next, radius)
+      p = next
+      radius *= 0.8
+    }
+    for (let k = 0; k < 7; k++) {
+      const a = k / 7 * PI * 2 + r() * 0.5, reach = 1.4 + r() * 0.6
+      limb(wood, old, v(x, 0.7, z), v(x + Math.cos(a) * reach * 0.55, 0.12, z + Math.sin(a) * reach * 0.55), 0.3)
+      limb(wood, old, v(x + Math.cos(a) * reach * 0.55, 0.12, z + Math.sin(a) * reach * 0.55), v(x + Math.cos(a) * reach, -0.15, z + Math.sin(a) * reach), 0.16)
+    }
+    // The bell branch reaches over the road side and dips where the chain hangs.
+    const arm = [v(x - 0.12, 3.25, z + 0.18), v(x - 0.75, 3.95, z + 0.95), v(hang.x + 0.05, hang.y + 1.47, hang.z - 0.05), v(hang.x - 0.55, hang.y + 1.62, hang.z + 0.75), v(hang.x - 1.1, hang.y + 2.05, hang.z + 1.2)]
+    arm.slice(1).forEach((next, i) => limb(wood, old, arm[i], next, [0.3, 0.2, 0.15, 0.1][i]))
+    // A worn rope collar where the chain is lashed on.
+    put(ring, plain, 0x8a6a3a, hang.x, hang.y + 1.47, hang.z, 0.22, 0.22, 0.22, turn(0, -0.64, 0))
+    // The crown: bare twisting limbs.
+    const grow = (from, heading, length, rad, depth) => {
+      let q0 = from.clone()
+      const d = heading.clone()
+      for (let s = 0; s < 3; s++) {
+        d.x += (r() - 0.5) * 0.5
+        d.z += (r() - 0.5) * 0.5
+        d.y += 0.05
+        d.normalize()
+        const next = q0.clone().addScaledVector(d, length / 3)
+        limb(wood, old, q0, next, rad)
+        q0 = next
+        rad *= 0.76
+      }
+      if (depth) for (let k = 0; k < 2 + (r() < 0.5 ? 1 : 0); k++) {
+        grow(q0, d.clone().add(v((r() - 0.5) * 1.8, r() * 0.5, (r() - 0.5) * 1.8)).normalize(), length * 0.62, rad, depth - 1)
+      }
+    }
+    grow(v(x - 0.1, 4.5, z + 0.1), v(0.5, 1, -0.3).normalize(), 3.2, 0.26, 2)
+    grow(v(x - 0.15, 4.2, z + 0.15), v(-0.6, 0.8, -0.6).normalize(), 2.8, 0.22, 2)
+    grow(v(x, 3.6, z), v(0.9, 0.6, 0.4).normalize(), 2.6, 0.2, 1)
+    // Red prayer ribbons tied along the bell branch and the lower limbs.
+    for (let k = 0; k < 9; k++) {
+      const a = arm[1 + (k % 3)].clone().lerp(arm[2 + (k % 3)], r())
+      const length = 0.55 + r() * 0.6
+      put(quad, cloth, k % 4 ? 0xa3170f : 0xc9a640, a.x + (r() - 0.5) * 0.1, a.y - 0.12 - length / 2, a.z, 0.07, length, 1, turn(0, r() * PI, (r() - 0.5) * 0.12))
+    }
+    // Talismans pasted round the trunk, and a bronze incense burner with a candle.
+    for (let k = 0; k < 4; k++) {
+      const a = -1.5 + k * 0.42
+      put(quad, ink, 0xffffff, x + Math.sin(a) * 0.56, 1.25 + (k % 2) * 0.32, z + Math.cos(a) * 0.56, 0.2, 0.52, 1, turn(0, a, (r() - 0.5) * 0.2), sub('talisman' + k, 0.3, 0.4))
+    }
+    const burner = v(x - 0.4, 0, z + 0.82)
+    put(drum, stone, 0x6e6a62, burner.x, 0.2, burner.z, 0.36, 0.4, 0.36)
+    put(drum, bronze, 0x5d4a2a, burner.x, 0.5, burner.z, 0.22, 0.22, 0.22)
+    for (const s of [-1, 1]) put(ring, bronze, 0x5d4a2a, burner.x + s * 0.22, 0.6, burner.z, 0.06, 0.06, 0.06, turn(0, PI / 2, 0))
+    for (let k = 0; k < 3; k++) {
+      const ix = burner.x - 0.06 + k * 0.06
+      pipe(plain, 0x8b2a1c, v(ix, 0.6, burner.z), v(ix + (r() - 0.5) * 0.05, 0.86, burner.z + (r() - 0.5) * 0.04), 0.006, 4)
+      box(lit, 0xff5a20, ix, 0.87, burner.z, 0.012, 0.016, 0.012)
+    }
+    box(lit, 0xd8302a, burner.x + 0.27, 0.48, burner.z - 0.14, 0.05, 0.16, 0.05)
+    extraLamps.push({ x: burner.x + 0.27, y: 0.6, z: burner.z - 0.14, kind: 'candle' })
+  }
+
   // The memorial arch over the tomb road: 陰陽界.
   frame(0, 0, 25.6, 0, () => {
     for (const s of [-1, 1]) {

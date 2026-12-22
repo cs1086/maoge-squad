@@ -66,6 +66,13 @@ export function cue(action,level=1,pan=0) {
     case 'lose': burst(200,70,.34,1);break
     case 'bomb': burst(140,25,1.5,1.2);burst(900,120,1,.97,0,0,'noise');break
     case 'start': burst(360,820,.18,.17);burst(980,1130,.15,.21,.05);break
+    // Menu feedback: kept short and quiet so it never competes with the match.
+    case 'hover': burst(2300,2100,.022,.035);break
+    case 'select': burst(880,1320,.1,.07);burst(1320,1760,.08,.09,.05);break
+    case 'open': burst(900,2600,.05,.12,0,0,'noise');burst(520,780,.08,.1,.02);break
+    case 'back': burst(2400,700,.045,.1,0,0,'noise');burst(700,460,.07,.09);break
+    // Low health: two muffled thumps, lub-dub.
+    case 'heart': burst(78,42,.38*level,.14);burst(70,38,.26*level,.13,.17);break
     default: burst(680,310,.11,.08);burst(3500,700,.08,.06,0,0,'noise')
   }
 }

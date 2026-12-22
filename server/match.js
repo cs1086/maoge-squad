@@ -124,10 +124,13 @@ export class Match {
     }
   }
 
-  addHuman(name, weapon, initialSide) {
+  // `side` is the host's pick for the first player. A side `chosen` in a
+  // private room's lobby is kept for anyone, as long as that team has room.
+  addHuman(name, weapon, side, chosen = false) {
     const reds = this.squad('red', true).length, blues = this.squad('blue', true).length
     if (reds + blues >= MAX_PLAYERS) return null
-    const team = (!reds && !blues && initialSide === 'blue') || reds > blues ? 'blue' : 'red'
+    let team = (!reds && !blues && side === 'blue') || reds > blues ? 'blue' : 'red'
+    if (chosen && TEAMS.includes(side) && (side === 'red' ? reds : blues) < MAX_PLAYERS / 2) team = side
     const bot = this.squad(team).find(p => p.bot)
     if (bot) this.remove(bot)
     const primary = ['rifle', 'smg', 'sniper'].includes(weapon) ? weapon : 'rifle'

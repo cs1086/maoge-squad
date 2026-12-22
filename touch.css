@@ -1,7 +1,11 @@
+/* Touch controls: translucent dark discs with hairline rings that match the
+   HUD plates. Momentary buttons fill gold while held; toggles (aim, crouch)
+   keep a gold ring while on. Positions come from --x/--y in button units. */
 #touchpad {
   --button: clamp(40px, 11.6vmin, 59px);
   --right: max(12px, env(safe-area-inset-right));
   --base: calc(52px + env(safe-area-inset-bottom));
+  --ring: #ffffff5c;
   position: absolute;
   inset: 0;
   z-index: 2;
@@ -16,38 +20,62 @@
 #touchpad button, .move-base {
   width: var(--button);
   height: var(--button);
-  border: 1px solid #ffffff70;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
-  color: #fff;
-  background: linear-gradient(160deg, #27333d85, #0b0f14a1);
-  box-shadow: 0 2px 8px #0002, inset 0 0 1px #000d;
+  color: #f2f4f5;
+  background: radial-gradient(circle at 50% 28%, #2a353f8f, #080c10b8 74%);
+  box-shadow: inset 0 0 0 1px var(--ring), inset 0 1px 0 #ffffff24, 0 3px 12px #00000070;
   touch-action: none;
+  transition: scale .12s var(--ease, ease-out), color .12s, box-shadow .12s;
 }
 #touchpad button > *, .move-base > * { pointer-events: none }
 #touchpad button svg {
-  width: 51%;
-  height: 51%;
-  filter: drop-shadow(0 1px 1px #0008);
+  width: 46%;
+  height: 46%;
+  filter: drop-shadow(0 1px 1px #000b);
 }
-#touchpad button.held, #touchpad button[aria-pressed=true] {
-  background: #ffbc37e0;
-  border-color: #ffdf93;
-  color: #161614;
-  box-shadow: 0 0 14px #f8a72b57;
+#touchpad button.held {
+  scale: .92;
+  color: #17130a;
+  background: radial-gradient(circle at 50% 30%, #ffd98a, #ffb22e 78%);
+  box-shadow: inset 0 0 0 1px #ffffff59, 0 0 20px #ffb52b70;
 }
-#touchpad button:is(.held,[aria-pressed=true]) svg { filter: none }
+#touchpad button[aria-pressed=true] {
+  color: var(--gold);
+  background: radial-gradient(circle at 50% 30%, #4a360fc7, #120d05db 74%);
+  box-shadow: inset 0 0 0 2px var(--gold), 0 0 16px #ffb52b4d;
+}
+#touchpad button:is(.held, [aria-pressed=true]) svg { filter: none }
+
+/* Scoreboard and menu: small square plates, like the HUD's top bar. */
 .touch-menu {
   position: absolute;
   display: flex;
-  gap: 8px;
-  top: max(9px, env(safe-area-inset-top));
+  gap: 6px;
+  top: max(8px, env(safe-area-inset-top));
   right: var(--right);
 }
 #touchpad .touch-menu button {
-  --button: clamp(36px, 9.5vmin, 44px);
-  border-radius: 5px;
-  background-color: #0a101353;
+  --button: clamp(34px, 9.2vmin, 42px);
+  position: relative;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #10161cd6, #070a0dc7);
+  box-shadow: inset 0 0 0 1px #ffffff2e, 0 2px 10px #0006;
 }
+#touchpad .touch-menu button::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  top: 0;
+  height: 2px;
+  background: var(--gold);
+  opacity: .8;
+}
+#touchpad .touch-menu button svg { width: 42%; height: 42% }
+#touchpad .touch-menu button.held { background: var(--gold); color: #17130a }
+
 .touch-actions {
   position: absolute;
   right: var(--right);
@@ -59,18 +87,35 @@
   right: calc(var(--x) * var(--button));
   bottom: calc(var(--y) * var(--button));
 }
+
+/* Trigger: the largest target, a gold ring with reticle ticks. */
 #touchpad [data-control=fire] {
   --x: 1.9;
   --y: 1.95;
+  --t: #ffbc37d9;
   width: calc(1.55 * var(--button));
   height: calc(1.55 * var(--button));
-  border: 2px solid var(--gold);
   color: var(--gold);
-  background: radial-gradient(circle, #1c1814ab 41%, #62492580 100%);
-  outline: 1px solid #ffbc3777;
-  outline-offset: 3px;
+  background:
+    linear-gradient(var(--t), var(--t)) 50% 5% / 2px 10% no-repeat,
+    linear-gradient(var(--t), var(--t)) 50% 95% / 2px 10% no-repeat,
+    linear-gradient(var(--t), var(--t)) 5% 50% / 10% 2px no-repeat,
+    linear-gradient(var(--t), var(--t)) 95% 50% / 10% 2px no-repeat,
+    radial-gradient(circle at 50% 32%, #3a2c10a6, #0a0c0fc7 72%);
+  box-shadow: inset 0 0 0 2px var(--gold), 0 0 0 5px #00000026, 0 0 0 6px #ffbc3761, 0 4px 16px #00000080;
 }
-#touchpad [data-control=fire].held { background: var(--gold); color: #151618 }
+#touchpad [data-control=fire] svg { width: 40%; height: 40% }
+#touchpad [data-control=fire].held {
+  --t: #17130a99;
+  color: #17130a;
+  background:
+    linear-gradient(var(--t), var(--t)) 50% 5% / 2px 10% no-repeat,
+    linear-gradient(var(--t), var(--t)) 50% 95% / 2px 10% no-repeat,
+    linear-gradient(var(--t), var(--t)) 5% 50% / 10% 2px no-repeat,
+    linear-gradient(var(--t), var(--t)) 95% 50% / 10% 2px no-repeat,
+    radial-gradient(circle at 50% 30%, #ffd98a, #ffb22e 78%);
+  box-shadow: inset 0 0 0 2px #ffe2a3, 0 0 0 6px #ffbc3740, 0 0 26px #ffb52b80;
+}
 #touchpad [data-control=aim] { --x: 2.55; --y: 3.33 }
 #touchpad [data-control=jump] { --x: 0.55; --y: 2.64 }
 #touchpad [data-control=crouch] { --x: 0.55; --y: 1.36 }
@@ -79,17 +124,32 @@
 #touchpad [data-control=use] {
   --x: 3.42;
   --y: 1.93;
+  display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 1px;
-  font-size: clamp(9px, 2.5vmin, 12px);
-  line-height: 1.1;
-  letter-spacing: .07em;
-  color: #ffe4a7;
-  border-color: #ffd07caa;
+  font: 700 clamp(9px, 2.4vmin, 11.5px)/1.1 var(--cjk, sans-serif);
+  letter-spacing: .12em;
+  text-indent: .12em;
+  color: #ffe2a3;
+  box-shadow: inset 0 0 0 1px #ffd07c8c, inset 0 1px 0 #ffffff24, 0 3px 12px #00000070;
 }
-#touchpad [data-control=use].held { color: #161614 }
-#touchpad [data-control=use] svg { width: 43%; height: 43% }
+#touchpad [data-control=use] svg { width: 40%; height: 40% }
+#touchpad [data-control=use].held { color: #17130a }
+/* Light up the interact button while there is something to hold E for. */
+#game:has(#activity[data-kind=use]:not([hidden])) #touchpad [data-control=use]:not(.held) {
+  color: #17130a;
+  background: radial-gradient(circle at 50% 30%, #ffd98a, #ffb22e 78%);
+  box-shadow: inset 0 0 0 1px #ffffff59, 0 0 0 4px #ffbc3740, 0 0 20px #ffb52b80;
+  animation: use-ready 1.2s ease-in-out infinite;
+}
+#game:has(#activity[data-kind=use]:not([hidden])) #touchpad [data-control=use] svg { filter: none }
+@keyframes use-ready { 50% { scale: 1.07 } }
+
+/* Movement stick: a ring with direction ticks; the knob follows the thumb. */
 .move-base {
+  --t: #ffffff5c;
   position: absolute;
   display: grid;
   place-items: center;
@@ -97,40 +157,57 @@
   height: calc(var(--button) * 2.65);
   bottom: calc(var(--base) + var(--button) * 0.35);
   left: calc(max(env(safe-area-inset-left), 4vw) + 4px);
-  border-color: #ffffff68;
-  background: radial-gradient(circle, #08101623 41%, #101a2480);
+  background:
+    linear-gradient(var(--t), var(--t)) 50% 97% / 2px 6% no-repeat,
+    linear-gradient(var(--t), var(--t)) 3% 50% / 6% 2px no-repeat,
+    linear-gradient(var(--t), var(--t)) 97% 50% / 6% 2px no-repeat,
+    radial-gradient(circle, #0a0f141f 38%, #0a0f1473 70%);
+  box-shadow: inset 0 0 0 1px #ffffff3d, 0 3px 14px #00000040;
 }
 .move-base::before {
   content: '';
   position: absolute;
-  inset: 13%;
-  border: 1px dashed #ffffff4d;
+  inset: 15%;
   border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #ffffff21;
 }
 .move-base i {
   position: absolute;
   display: grid;
   place-items: center;
-  width: 26%;
-  height: 26%;
-  top: -10%;
-  color: #fafafa;
-  background: #0a0e14ab;
+  width: 25%;
+  height: 25%;
+  top: -11%;
+  color: #f2f4f5;
+  background: radial-gradient(circle at 50% 30%, #26313ad1, #080c10e6 74%);
   border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #ffffff4d, 0 2px 8px #0007;
   transform: rotate(-90deg);
+  transition: color .12s, box-shadow .12s;
 }
-.move-base i svg { width: 66%; height: 66% }
+.move-base i svg { width: 62%; height: 62% }
 .move-base span {
   width: 42%;
   height: 42%;
   border-radius: 50%;
-  border: 1px solid #ffffffba;
-  background: linear-gradient(145deg, #ffffff53, #fafafb24), #303d48ad;
-  box-shadow: 0 2px 8px #03050955;
+  background: radial-gradient(circle at 50% 32%, #ffffff57, #ffffff14 70%), #1a232bb8;
+  box-shadow: inset 0 0 0 1px #ffffffb3, inset 0 0 0 5px #ffffff12, 0 4px 12px #0000008c;
 }
-.move-base.held span { border-color: var(--gold); background: #ffc54dad }
-.move-base.sprint i { color: #251b09; background: var(--gold) }
-#game:has(#scoreboard:not([hidden])) :is(.move-base,.touch-actions) { opacity: .12 }
+.move-base.held { --t: #ffbc3799; box-shadow: inset 0 0 0 1px #ffbc3766, 0 3px 14px #00000040 }
+.move-base.held span {
+  background: radial-gradient(circle at 50% 32%, #ffd98a99, #ffb22e40 70%), #2a1f0cc7;
+  box-shadow: inset 0 0 0 2px var(--gold), 0 0 18px #ffb52b59;
+}
+.move-base.sprint i { color: #17130a; background: var(--gold); box-shadow: 0 0 16px #ffb52b99 }
+#game:has(#scoreboard:not([hidden])) :is(.move-base, .touch-actions) { opacity: .12 }
+/* Tablets get larger health and ammo plates; lift the controls above them. */
+@media (pointer: coarse) and (min-width: 1000px) and (min-height: 700px) {
+  #touchpad { --base: calc(88px + env(safe-area-inset-bottom)) }
+}
 @media (max-height: 335px) {
   #touchpad { --button: 37px; --base: max(47px, calc(28px + env(safe-area-inset-bottom))) }
+}
+@media (prefers-reduced-motion: reduce) {
+  #touchpad button, .move-base i { transition: none }
+  #game:has(#activity[data-kind=use]:not([hidden])) #touchpad [data-control=use] { animation: none }
 }
