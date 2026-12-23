@@ -249,7 +249,7 @@ export function arena(room,profile) {
   function shot(event,shooter) {
     const {dist,pan}=spatial(shooter)
     const local=event.id===viewId
-    // Only the dead bleed. Bullets pass harmlessly over raiders in zombie mode.
+    // In zombie mode, undead, masters and cursed NPCs bleed when shot.
     const target=night&&event.hit?actors.get(event.hit):null
     const bleeds=!!target&&target.kind!=='raider'
     if(isGun(event.weapon)){
@@ -320,9 +320,9 @@ export function arena(room,profile) {
       root.position.lerp(vec(p.x,p.y,p.z),alpha)
       root.rotation.y=p.yaw
       // Teammates can run through each other in doorways. Cull the model if
-      // the camera is about to pass through its helmet.
+      // the camera is about to pass through its helmet, or during the solo B2 reveal.
       const separation=Math.hypot(root.position.x-player.x,root.position.z-player.z)
-      root.visible=viewId!==p.id&&(p.team!==player.team||separation>1.18)
+      root.visible=!night?.cinematic?.hideActors&&viewId!==p.id&&(p.team!==player.team||separation>1.18)
       actor.update(dt,p,speed)
       night?.voice(actor,p,dt)
       if(speed>.3&&p.hp&&root.visible&&!p.crouch&&!p.vy&&(actor.foot-=dt)<=0){
@@ -347,7 +347,7 @@ export function arena(room,profile) {
     eye=damp(eye,player.hp?eyeHeight(player):.48,18,dt)
     const escaped=night&&player.role==='escaped'
     camera.position.set(player.x,player.y+eye+Math.sin(bob*2)*.017*moving*(1-aim),player.z)
-    // Escaped raiders watch from the helicopter's open door.
+    // Escaped raiders sit inside the helicopter cabin behind the pilot.
     if(escaped)camera.position.copy(night.seat())
     camera.rotation.set(view.pitch,view.yaw,0,'YXZ')
     const shake=night?.shake||0
@@ -359,7 +359,9 @@ export function arena(room,profile) {
     camera.fov=(camera.aspect<1?83:68)+(sprint?4:0)-aim*(player.weapon==='sniper'?48:15)
     camera.updateProjectionMatrix()
     night?.update(dt,state,player,{where,id:player.id,spectating:player.id!==room.id})
-    world.update(dt,clock,{camera,awake:night?.awake,undead:night&&player.role==='zombie'})
+    const cine=!!night?.applyCinematicCamera?.(camera)
+    if(night?.cinematic?.hideActors)for(const actor of actors.values())actor.root.visible=false
+    world.update(dt,clock,{camera,awake:night?.awake,undead:night&&player.role==='zombie',snap:cine})
     grenades.update(dt,state.grenades||[])
     effects.update(dt)
     hand.update(dt,{weapon:player.weapon,aim,moving,sprint,crouch:player.crouch,reload:player.reload,swayX,swayY,shade:night?(player.role==='zombie'?.34:.45):1})
@@ -367,7 +369,7 @@ export function arena(room,profile) {
     post.begin()
     renderer.clear()
     renderer.render(scene,camera)
-    if(player.hp && !escaped && !(player.weapon==='sniper'&&aim>.8)){
+    if(player.hp && !escaped && !cine && !(player.weapon==='sniper'&&aim>.8)){
       renderer.clearDepth()
       renderer.render(hand.scene,hand.camera)
     }
@@ -383,5 +385,5 @@ export function arena(room,profile) {
     scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose()})
     renderer.dispose()
   }
-  return {camera,draw,shot,blast,explode,dispose,resize,get heliYaw(){return night?.heliYaw}}
+  return {camera,draw,shot,blast,explode,dispose,resize,get heliYaw(){return night?.heliYaw},get cinematic(){return night?.cinematic}}
 }

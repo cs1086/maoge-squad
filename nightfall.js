@@ -42,12 +42,14 @@ const MASTER = new Set(['monk', 'taoist', 'hunter'])
 const KING_RED = new T.Color(0xff2a14), POISON = new T.Color(0x7dff2e)
 
 // What each player looks like. Escaped raiders sit inside the helicopter,
-// and the masters are nowhere until the bell calls them.
+// the exploded king vanishes into gibs, and cursed NPCs show hideous faces.
 export function look(p, stage) {
   if (p.role === 'escaped') return null
-  if (p.kind === 'king') return CALM.has(stage) ? null : 'king'
-  if (p.kind === 'ghoul') return 'ghoul'
+  if (p.kind === 'king') return CALM.has(stage) || p.role === 'dead' ? null : 'king'
+  if (p.kind === 'ghoul') return p.role === 'dead' ? null : 'ghoul'
   if (MASTER.has(p.kind)) return stage === 'bell' ? null : p.kind
+  if (p.role === 'cursed') return 'cursed'
+  if (p.role === 'dead') return p.bot ? 'cursed' : 'raider'
   return p.role === 'zombie' ? 'zombie' : 'raider'
 }
 
@@ -176,7 +178,7 @@ function debris(floorAt) {
 }
 
 export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) {
-  const B = map.bottom
+  const B = map.b1 ?? map.bottom, B2 = map.bottom
   const glow = glowTexture()
   const director = haunt({ scene, camera, world, map, hud })
   const puffs = dust(scene, glow)
@@ -189,15 +191,54 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
 
   // The luminous pearl: a pale green orb with a halo and its own light.
   const pearl = new T.Group()
-  const orb = new T.Mesh(new T.SphereGeometry(0.1, 20, 14), new T.MeshBasicMaterial({ color: 0xe6fff6 }))
+  const orb = new T.Mesh(new T.SphereGeometry(0.11, 20, 14), new T.MeshBasicMaterial({ color: 0xe6fff6 }))
   const aura = new T.Sprite(new T.SpriteMaterial({ map: glow, color: 0x6dffd0, transparent: true, depthWrite: false, blending: T.AdditiveBlending }))
   aura.scale.setScalar(1.3)
-  const pearlLight = new T.PointLight(0x8dffd9, 0, 9, 1.4)
-  // A red glow hangs about the king once he wakes, so he is seen coming.
-  const kingLight = new T.PointLight(0xff2a14, 0, 7, 1.5)
+  const pearlLight = new T.PointLight(0x8dffd9, 0, 11, 1.4)
+  // A red glow hangs about the king once he wakes, and flashes on detonation.
+  const kingLight = new T.PointLight(0xff2a14, 0, 9, 1.4)
   scene.add(kingLight)
+  // Eerie close-up horror light for the B2 possessed-self ending reveal.
+  const revealLight = new T.PointLight(0xa8ffd2, 0, 9, 1.3)
+  scene.add(revealLight)
   pearl.add(orb, aura, pearlLight)
   scene.add(pearl)
+
+  // Zombie king detonation VFX: jagged splintered gore, charred bone & robe shards.
+  const gibCount = mobile ? 48 : 96
+  const gibGeo = new T.TetrahedronGeometry(0.11, 0)
+  gibGeo.scale(1.5, 0.55, 0.85)
+  const gibMat = new T.MeshLambertMaterial({ color: 0xffffff })
+  const gibs = new T.InstancedMesh(gibGeo, gibMat, gibCount)
+  gibs.frustumCulled = false
+  gibs.visible = false
+  const gibPalette = [0x4a0706, 0x6b100b, 0x260807, 0x161f36, 0x8f8266, 0x323b2c]
+  for (let i = 0; i < gibCount; i++) gibs.setColorAt(i, new T.Color(gibPalette[i % gibPalette.length]))
+  if (gibs.instanceColor) gibs.instanceColor.needsUpdate = true
+  scene.add(gibs)
+  const gibState = Array.from({ length: gibCount }, () => ({ p: vec(), v: vec(), r: vec(), s: vec(), sc: 1 }))
+  const boomRingGeo = new T.RingGeometry(0.75, 1, 48)
+  boomRingGeo.rotateX(-PI / 2)
+  const boomRingMat = new T.MeshBasicMaterial({ color: 0xff4624, transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide, fog: false })
+  const boomRing = new T.Mesh(boomRingGeo, boomRingMat)
+  boomRing.visible = false
+  scene.add(boomRing)
+  const gibM4 = new T.Matrix4(), gibQ4 = new T.Quaternion(), gibE4 = new T.Euler(), gibS = vec()
+  let exploded = false, boomAge = 9, boomPos = vec(0, B + 1.5, -57.5)
+  let b2EntryPos = 0, b2GateState = 'none', b2GateY = B2 + 3.95
+  // Possessed player model shown in Basement Floor 2 during the ending twist.
+  const possessedSelf = createSoldier('cursed')
+  possessedSelf.root.visible = false
+  scene.add(possessedSelf.root)
+  const twistCues = new Set()
+  const twistOnce = (key, fn) => {
+    if (twistCues.has(key)) return
+    twistCues.add(key)
+    fn()
+  }
+  const cinematic = { active: false, black: 0, caption: '', theEnd: false, endAlpha: 0, hideActors: false }
+  const camLocalPos = vec(), camLocalLook = vec(), camWorldPos = vec(), camWorldLook = vec()
+  let twistClock = 0, lastTwistSnap = -1
 
   // Flashlights. Every lamp exists from the start so the shaders never change.
   const torch = new T.SpotLight(0xfff0d8, 0, 32, 0.5, 0.6, 1.15)
@@ -302,6 +343,17 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     } else if (heliState === 'landed') {
       root.position.set(pad.x, 0, pad.z)
       root.rotation.y = LAND_YAW
+    } else if (z.stage === 'twist') {
+      // Smooth takeoff into the night sky while the camera sits inside the cabin.
+      const t = clamp(twistClock / 8.5, 0, 1)
+      const lift = ease(Math.min(1, t / 0.55))
+      const yaw = leaveFrom.yaw
+      const forward = vec(-Math.sin(yaw), 0, -Math.cos(yaw))
+      const run = Math.max(0, t - 0.18) / 0.82
+      root.position.copy(leaveFrom.position).addScaledVector(forward, run * run * 42)
+      root.position.y = leaveFrom.position.y + lift * 24 + run * 14
+      root.rotation.y = yaw
+      pitch = -0.1 * smoothstep(t, 0.18, 0.5)
     } else {
       const t = clamp(1 - time / TIMES.end, 0, 1)
       const lift = ease(Math.min(1, t / 0.35))
@@ -368,6 +420,24 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
   const opened = new Set(), lidFlights = []
   function restoreTomb() {
     awakened = false
+    exploded = false
+    boomAge = 9
+    gibs.visible = boomRing.visible = false
+    b2EntryPos = 0
+    b2GateState = 'none'
+    b2GateY = B2 + 3.95
+    if (world.b2EntryWall) {
+      world.b2EntryWall.visible = true
+      world.b2EntryWall.position.set(0, B, -61.15)
+    }
+    if (world.b2Gate) world.b2Gate.position.set(0, B2 + 3.95, -78.0)
+    possessedSelf.root.visible = false
+    revealLight.intensity = 0
+    heli.setPilot({ turn: 0, tilt: 0, grin: 0, light: 0 })
+    twistCues.clear()
+    twistClock = 0
+    lastTwistSnap = -1
+    Object.assign(cinematic, { active: false, black: 0, caption: '', theEnd: false, endAlpha: 0, hideActors: false })
     lidFlight = null
     roared = false
     lampsOutAt = -1
@@ -392,6 +462,72 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     }
     opened.clear()
     lidFlights.length = 0
+  }
+
+  function triggerKingExplosion(at, instant) {
+    exploded = true
+    if (!awakened) awaken(instant)
+    boomPos.copy(at)
+    if (instant) {
+      b2EntryPos = 1
+      if (world.b2EntryWall) world.b2EntryWall.visible = false
+      return
+    }
+    boomAge = 0
+    gibs.visible = boomRing.visible = true
+    boomRing.position.set(at.x, B + 0.14, at.z)
+    for (let i = 0; i < gibCount; i++) {
+      const st = gibState[i]
+      const ang = Math.random() * PI * 2
+      const spd = 2.5 + Math.random() * 11
+      st.p.set(at.x + (Math.random() - 0.5) * 0.6, at.y + 0.6 + Math.random() * 1.1, at.z + (Math.random() - 0.5) * 0.6)
+      st.v.set(Math.cos(ang) * spd, 2.8 + Math.random() * 7.5, Math.sin(ang) * spd)
+      st.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6)
+      st.s.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14)
+      st.sc = 0.45 + Math.random() * 0.95
+    }
+    puffs.puff(at, 18, 3.6, 4.0)
+    puffs.puff(vec(0, B + 1.4, -61.0), 10, 3.6, 2.8)
+    sounds.kingExplode(1)
+    sounds.stoneDoor(0.85, pan(vec(0, B, -61)), false)
+    director.jolt(1, '#6a1208')
+    quake = Math.max(quake, 1.5)
+  }
+
+  function updateBoom(dt) {
+    if (boomAge < 3.6) {
+      boomAge += dt
+      for (let i = 0; i < gibCount; i++) {
+        const st = gibState[i]
+        st.v.y -= 15 * dt
+        st.p.addScaledVector(st.v, dt)
+        st.r.addScaledVector(st.s, dt)
+        const f = floorAt(st.p.x, st.p.z) + 0.08
+        if (st.p.y < f) {
+          st.p.y = f
+          st.v.x *= 0.55
+          st.v.z *= 0.55
+          st.v.y = Math.abs(st.v.y) * 0.25
+          st.s.multiplyScalar(0.5)
+        }
+        const fade = 1 - smoothstep(boomAge, 2.6, 3.6)
+        gibS.setScalar(st.sc * fade)
+        gibM4.compose(st.p, gibQ4.setFromEuler(gibE4.set(st.r.x, st.r.y, st.r.z)), gibS)
+        gibs.setMatrixAt(i, gibM4)
+      }
+      gibs.instanceMatrix.needsUpdate = true
+      const rk = clamp(boomAge / 0.85, 0, 1)
+      boomRing.scale.setScalar(0.6 + ease(rk) * 16)
+      boomRingMat.opacity = (1 - rk) * 0.95
+      boomRing.visible = rk < 1
+      if (boomAge >= 3.6) gibs.visible = false
+    }
+    if (exploded && world.b2EntryWall && b2EntryPos < 1) {
+      b2EntryPos = Math.min(1, b2EntryPos + dt / 1.8)
+      world.b2EntryWall.position.y = B - ease(b2EntryPos) * 4.3
+      world.b2EntryWall.position.x = (Math.random() - 0.5) * 0.06 * (1 - b2EntryPos)
+      if (b2EntryPos >= 1) world.b2EntryWall.visible = false
+    }
   }
   // Upside down on the dais, resting on its raised crown.
   const lidEnd = () => king && { position: vec(king.rest.x + 3, B + dais.h + 0.25, king.rest.z + 0.5), rotation: new T.Euler(0, 0.25, -PI + 0.06) }
@@ -526,6 +662,17 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       cast.set(kind, a)
       return a
     }
+    if (kind === 'cursed') {
+      const soldier = createSoldier('cursed')
+      return {
+        kind, root: soldier.root, fire: w => soldier.fire(w), hurt() {}, dispose: () => soldier.dispose(),
+        growl: 0.6 + Math.random() * 1.8, pitch: 0.78 + Math.random() * 0.44,
+        update(dt, p, moving) {
+          const dead = !p.hp || p.role === 'dead'
+          soldier.update(dt, { moving: dead ? 0 : moving, crouch: false, pitch: p.pitch, dead, weapon: 'claw', grounded: !p.vy, grin: 1 })
+        },
+      }
+    }
     if (kind === 'raider') {
       const soldier = createSoldier('raider')
       let clock = 0
@@ -533,7 +680,8 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
         kind, root: soldier.root, fire: w => soldier.fire(w), hurt() {}, dispose: () => soldier.dispose(), growl: 0,
         update(dt, p, moving) {
           clock += dt
-          soldier.update(dt, { moving, crouch: p.crouch, pitch: p.pitch, dead: false, weapon: p.weapon, grounded: !p.vy })
+          const dead = !p.hp || p.role === 'dead'
+          soldier.update(dt, { moving: dead ? 0 : moving, crouch: p.crouch, pitch: p.pitch, dead, weapon: p.weapon, grounded: !p.vy })
           // The bitten shake as the curse takes them.
           const fit = p.role === 'bitten' ? 1 - p.turn / 2 : 0
           soldier.root.rotation.z = Math.sin(clock * 37) * 0.07 * fit
@@ -570,12 +718,55 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       for (const p of state.players) if (p.kind === 'ghoul') burstCoffin(p, true)
       wasStage = z.stage
       if (!CALM.has(z.stage)) awaken(true)
+      if (z.kingExploded) triggerKingExplosion(vec(0, B + 1.5, -57.5), true)
+      if (z.b2Door === 'shut') {
+        b2GateState = 'shut'
+        b2GateY = B2
+        if (world.b2Gate) world.b2Gate.position.y = B2
+      }
     }
     stage = z.stage
     if (z.stage !== wasStage) {
       if (z.stage === 'rising' && !awakened) awaken(false)
       if (CALM.has(z.stage) && awakened) restoreTomb()
+      if (z.stage === 'twist') {
+        twistClock = z.twistTime ?? 0
+        lastTwistSnap = z.twistTime ?? 0
+        twistCues.clear()
+      }
       wasStage = z.stage
+    }
+    if (z.kingExploded && !exploded) {
+      const kp = state.players.find(p => p.kind === 'king')
+      const at = kp ? (view.where(kp.id) ?? kp) : map.zombie.king
+      triggerKingExplosion(vec(at.x, Math.max(B + 0.5, at.y ?? B + 1.5), at.z), false)
+    }
+    // B2 heavy stone gate: slams down when entering B2, grinds up when unlocked.
+    if (z.b2Door !== b2GateState) {
+      const prevDoor = b2GateState
+      b2GateState = z.b2Door
+      if (b2GateState === 'shut' && prevDoor !== 'shut') {
+        const doorAt = vec(0, B2 + 1.5, -78.0)
+        sounds.stoneDoor(1, pan(doorAt), true)
+        puffs.puff(vec(0, B2 + 0.4, -78.2), 12, 3.6, 2.6)
+        director.jolt(0.75, '#1a2c10')
+        quake = Math.max(quake, 0.9)
+        // Chorus of eerie grinning laughter right as the door slams shut.
+        for (let i = 0; i < 3; i++) {
+          setTimeout(() => sounds.creepyLaugh(0.62, (i - 1) * 0.7, 0.8 + i * 0.16), 380 + i * 240)
+        }
+      } else if (b2GateState === 'open' && prevDoor === 'shut') {
+        const doorAt = vec(0, B2 + 1.5, -78.0)
+        sounds.stoneDoor(0.85, pan(doorAt), false)
+        puffs.puff(vec(0, B2 + 0.4, -78.2), 8, 3.2, 2.2)
+        quake = Math.max(quake, 0.35)
+      }
+    }
+    if (world.b2Gate) {
+      const targetY = b2GateState === 'shut' ? B2 : B2 + 3.95
+      const speed = b2GateState === 'shut' ? 14 : 1.9
+      b2GateY += Math.sign(targetY - b2GateY) * Math.min(Math.abs(targetY - b2GateY), speed * dt)
+      world.b2Gate.position.y = b2GateY
     }
     for (const p of state.players) {
       if (p.kind !== 'ghoul' || seen.has(p.id)) continue
@@ -584,6 +775,7 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     }
     flyLid(dt)
     flyLids(dt)
+    updateBoom(dt)
     bits.update(dt)
     puffs.update(dt)
     // The king's roar, a moment after the lid flies.
@@ -605,26 +797,97 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     quake = Math.max(0, quake - dt * 0.7)
     director.update(dt, state, me)
 
-    // Pearl: on the altar, in a carrier's hands or where it fell.
+    // Pearl: on the altar, in a carrier's hands, or glowing behind you in the B2 twist.
     const t = z.treasure
     const carrier = t.carrier && state.players.find(p => p.id === t.carrier)
-    const mine = carrier && carrier.id === me.id && me.role === 'human'
-    pearl.visible = !(carrier && carrier.role === 'escaped')
-    if (mine) {
+    const inTwistB2 = stage === 'twist' && twistClock >= 7.5
+    const mine = !inTwistB2 && carrier && carrier.id === me.id && me.role === 'human'
+    pearl.visible = inTwistB2 || !(carrier && carrier.role === 'escaped')
+    if (inTwistB2) {
+      const b2t = map.zombie.b2.treasure
+      pearl.position.set(b2t.x, b2t.y + 0.16 + Math.sin(clock * 1.6) * 0.03, b2t.z)
+    } else if (mine) {
       pearl.position.set(-0.2, -0.26, -0.48).applyQuaternion(camera.quaternion).add(camera.position)
     } else if (carrier) {
       const at = view.where(carrier.id)
       if (at) pearl.position.set(at.x - Math.sin(at.yaw) * 0.35, at.y + 1.12, at.z - Math.cos(at.yaw) * 0.35)
       else pearl.position.set(t.x, t.y, t.z)
-    } else pearl.position.set(t.x, t.y + (t.home ? 0.12 : 0) + Math.sin(clock * 1.6) * 0.03, t.z)
+    } else pearl.position.set(t.x, t.y + (t.home ? 0.14 : 0) + Math.sin(clock * 1.6) * 0.03, t.z)
     const pulse = 0.82 + 0.18 * Math.sin(clock * 3.2)
+    const realBoost = t.real || inTwistB2 ? 1.45 : 1
+    orb.scale.setScalar(t.real || inTwistB2 ? 1.25 : 1)
     orb.material.color.setRGB(0.85 * pulse + 0.1, 1, 0.95)
-    aura.scale.setScalar((mine ? 0.5 : 1.25) * pulse)
-    pearlLight.intensity = (mine ? 3 : 6) * pulse
+    aura.scale.setScalar((mine ? 0.5 : 1.25 * realBoost) * pulse)
+    pearlLight.intensity = (mine ? 3 : 6 * realBoost) * pulse
     // The cursed pearl calls the curious, and whispers to whoever holds it.
     if (mine && (pearlSeen -= dt) <= 0) {
       pearlSeen = 7 + Math.random() * 6
       sounds.whisper(0.35, (Math.random() - 0.5) * 0.6)
+    }
+
+    // Ending twist timeline: helicopter cabin -> pilot 180° turn -> B2 possessed self -> THE END.
+    if (stage === 'twist') {
+      if (z.twistTime !== lastTwistSnap) {
+        lastTwistSnap = z.twistTime
+        const err = z.twistTime - twistClock
+        twistClock += Math.abs(err) > 0.4 ? err : err * 0.2
+      }
+      twistClock += dt
+      const tc = twistClock
+      cinematic.active = true
+      cinematic.hideActors = tc >= 7.5
+      if (tc < 7.5) {
+        // Inside the helicopter cabin, lifting off into the blood-moon sky.
+        possessedSelf.root.visible = false
+        revealLight.intensity = 0
+        const turnU = ease(clamp((tc - 3.5) / 1.55, 0, 1))
+        const turn = turnU * PI + (tc > 5.05 ? Math.sin(tc * 29) * 0.045 : 0)
+        const grin = tc < 3.6 ? 0.04 : lerp(0.1, 0.34, ease(clamp((tc - 3.6) / 1.6, 0, 1))) + (tc > 4.9 ? Math.abs(Math.sin(tc * 15)) * 0.12 : 0)
+        const tilt = tc < 3.6 ? 0 : 0.16 * turnU + (tc > 5.0 ? Math.sin(tc * 17) * 0.045 : 0)
+        const flickerCabin = tc > 3.4 ? (Math.sin(tc * 37) * Math.sin(tc * 11) > -0.35 ? 1 : 0.25) : 1
+        const cabColor = tc < 3.5 ? 0xffb470 : tc < 5.0 ? 0xa6ff88 : (Math.sin(tc * 9) > 0 ? 0xa6ff88 : 0xff6252)
+        const cabIntensity = (tc < 3.5 ? 2.2 : lerp(2.5, 4.4, turnU)) * flickerCabin
+        heli.setPilot({ turn, tilt, grin, light: cabIntensity, color: cabColor })
+        if (tc >= 3.5) twistOnce('neckCrack', () => sounds.neckCrack(0.95))
+        if (tc >= 4.85) twistOnce('pilotSting', () => {
+          sounds.twistSting(1)
+          sounds.creepyLaugh(0.85, 0, 0.8)
+          director.jolt(0.85, '#3b0907')
+        })
+        if (tc >= 6.1) twistOnce('pilotLaugh2', () => sounds.creepyLaugh(0.75, 0.1, 0.72))
+        cinematic.black = tc > 7.42 ? 1 : 0
+        cinematic.caption = ''
+        cinematic.theEnd = false
+        cinematic.endAlpha = 0
+      } else {
+        // Smash-cut back down to Basement Floor 2: you were possessed down here all along.
+        heli.setPilot({ turn: PI, tilt: 0.15, grin: 0.55, light: 0 })
+        twistOnce('smashCut', () => {
+          sounds.twistSting(0.95)
+          sounds.suona(0.2, 0)
+        })
+        if (tc >= 9.1) twistOnce('selfLaugh', () => sounds.creepyLaugh(0.72, 0, 0.92))
+        const rev = map.zombie.b2.reveal
+        possessedSelf.root.visible = true
+        possessedSelf.root.position.set(rev.x, rev.y, rev.z)
+        possessedSelf.root.rotation.set(0, PI, 0)
+        const grinAmt = clamp((tc - 8.0) / 2.2, 0.18, 1)
+        possessedSelf.update(dt, { possessed: true, grin: grinAmt, grounded: true })
+        revealLight.position.set(rev.x + 0.24, rev.y + 1.68, rev.z + 1.15)
+        revealLight.color.setHex(0xb2ffd6)
+        revealLight.intensity = 6.2 * (0.9 + 0.1 * Math.sin(tc * 11))
+        cinematic.black = tc < 7.8 ? 1 : clamp((tc - 12.6) / 0.85, 0, 1)
+        cinematic.caption = tc >= 8.3 && tc < 12.7 ? '原來……你從未離開過地下二層……' : ''
+        cinematic.theEnd = tc >= 13.0
+        cinematic.endAlpha = clamp((tc - 13.0) / 0.9, 0, 1)
+      }
+    } else {
+      if (cinematic.active) {
+        possessedSelf.root.visible = false
+        revealLight.intensity = 0
+        heli.setPilot({ turn: 0, tilt: 0, grin: 0, light: 0 })
+        Object.assign(cinematic, { active: false, black: 0, caption: '', theEnd: false, endAlpha: 0, hideActors: false })
+      }
     }
 
     // Helicopter, then the rite, whose motorbike borrows the searchlight.
@@ -634,15 +897,23 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     if (!searching && rited.headlight) aimHeadlight(rited.headlight)
     quake = Math.max(quake, rited.quake)
 
-    // The king's red glow turns poison green while he breathes on the masters.
-    const k = !CALM.has(stage) && state.players.find(p => p.kind === 'king')
+    // The king's glow: fiery flash during detonation, red while hunting, green during poison.
+    const k = !CALM.has(stage) && !z.kingExploded && state.players.find(p => p.kind === 'king')
     const kAt = k && view.where(k.id)
-    kingLight.color.copy(KING_RED).lerp(POISON, rited.poison)
-    kingLight.intensity = kAt ? (k.down > 0 ? 0.8 : 2.6 + rited.poison * 5) * (0.85 + 0.15 * Math.sin(clock * 5.3)) : 0
-    if (kAt) kingLight.position.set(kAt.x - Math.sin(kAt.yaw) * 0.6, kAt.y + 1.5, kAt.z - Math.cos(kAt.yaw) * 0.6)
+    if (boomAge < 1.1) {
+      kingLight.color.setHex(0xff5228)
+      kingLight.intensity = 55 * (1 - boomAge / 1.1)
+      kingLight.distance = 24
+      kingLight.position.set(boomPos.x, boomPos.y + 1.4, boomPos.z)
+    } else {
+      kingLight.distance = 9
+      kingLight.color.copy(KING_RED).lerp(POISON, rited.poison)
+      kingLight.intensity = kAt ? (k.down > 0 ? 0.8 : 2.6 + rited.poison * 5) * (0.85 + 0.15 * Math.sin(clock * 5.3)) : 0
+      if (kAt) kingLight.position.set(kAt.x - Math.sin(kAt.yaw) * 0.6, kAt.y + 1.5, kAt.z - Math.cos(kAt.yaw) * 0.6)
+    }
 
-    // Flashlights for the living. Undead and escaped players see without one.
-    const living = me.role === 'human' || me.role === 'bitten'
+    // Flashlights for the living. Undead, escaped and cinematic views turn it off.
+    const living = (me.role === 'human' || me.role === 'bitten') && !cinematic.active
     // Like a real lamp's hotspot, the torch eases off on whatever is right
     // in front of it, so a face at arm's length doesn't burn out to white.
     if (living && !view.spectating) {
@@ -712,38 +983,86 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     }
     const under = clamp((-camera.position.y - 0.5) / 2, 0, 1)
     const awake = !CALM.has(stage)
-    const hunted = awake && alive ? Math.max(0.3, 1 - nearest / 20) : awake ? 0.25 : 0
+    const hunted = stage === 'twist' || stage === 'b2open' ? 0 : awake && alive ? Math.max(0.3, 1 - nearest / 20) : awake ? 0.25 : 0
     const heliDistance = heli.root.visible ? heli.root.position.distanceTo(camera.position) : Infinity
+    const twistRotor = stage === 'twist' ? (twistClock < 7.5 ? 0.55 : 0) : null
     ambience({
-      outside: 1 - under, inside: under, chase: state.phase === 'end' ? 0 : hunted,
-      rotor: heli.root.visible ? clamp(1.6 / (1 + heliDistance * 0.045), 0, 1) * 0.55 * (under ? 0.4 : 1) : 0,
+      outside: stage === 'twist' && twistClock >= 7.5 ? 0 : 1 - under,
+      inside: stage === 'twist' && twistClock >= 7.5 ? 1 : under,
+      chase: state.phase === 'end' || stage === 'twist' ? 0 : hunted,
+      rotor: twistRotor !== null ? twistRotor : heli.root.visible ? clamp(1.6 / (1 + heliDistance * 0.045), 0, 1) * 0.55 * (under ? 0.4 : 1) : 0,
       rotorPan: heli.root.visible ? pan(heli.root.position) : 0,
-      heart: alive ? clamp(1 - nearest / 11, 0, 1) : 0,
+      heart: alive && !cinematic.active ? clamp(1 - nearest / 11, 0, 1) : 0,
       seal: rited.hum,
     })
   }
 
-  // Undead voices, played by the actor loop for bodies near the camera.
+  // Voices for undead & cursed NPCs near the camera.
   function voice(a, p, dt) {
-    if (!a.growl || p.down > 0 || (p.kind === 'king' && CALM.has(stage))) return
+    if (!a.growl || p.down > 0 || !p.hp || p.role === 'dead' || (p.kind === 'king' && CALM.has(stage))) return
     if ((a.growl -= dt) > 0) return
+    if (a.kind === 'cursed') {
+      a.growl = 1.4 + Math.random() * 2.6
+      const l = level(p, 0.12)
+      if (l > 0.08) sounds.creepyLaugh(l * 0.68, pan(p), a.pitch)
+      return
+    }
     a.growl = (p.kind === 'king' ? 2.5 : 3) + Math.random() * 5
     const l = level(p, 0.16)
     if (l > 0.08) sounds.growl(l * (p.kind === 'king' ? 1 : 0.7), pan(p), a.pitch)
   }
 
-  // Where an escaped raider sits: in the open door, looking out.
+  // Cinematic camera controller for the helicopter -> B2 self-reveal twist.
+  function applyCinematicCamera(cam) {
+    if (!cinematic.active) return false
+    const tc = twistClock
+    if (tc < 7.5) {
+      heli.root.updateMatrixWorld(true)
+      const zoomU = ease(clamp((tc - 3.6) / 2.2, 0, 1))
+      const extraU = ease(clamp((tc - 5.8) / 1.7, 0, 1))
+      const jitter = tc > 4.9 ? 0.016 : 0.004
+      camLocalPos.set(
+        lerp(0.12, 0.0, zoomU) + Math.sin(tc * 37) * jitter,
+        lerp(1.62, 1.52, zoomU) + Math.cos(tc * 31) * jitter,
+        lerp(0.18, -0.78, zoomU) - 0.09 * extraU,
+      )
+      camLocalLook.set(0, lerp(1.52, 1.50, zoomU), -1.43)
+      camWorldPos.copy(camLocalPos).applyMatrix4(heli.root.matrixWorld)
+      camWorldLook.copy(camLocalLook).applyMatrix4(heli.root.matrixWorld)
+      cam.position.copy(camWorldPos)
+      cam.lookAt(camWorldLook)
+      cam.fov = lerp(66, 42, zoomU) - 4 * extraU
+      cam.updateProjectionMatrix()
+    } else {
+      const rev = map.zombie.b2.reveal
+      const dollyU = ease(clamp((tc - 7.8) / 4.4, 0, 1))
+      const sway = Math.sin(tc * 1.3) * 0.02 * (1 - dollyU * 0.6)
+      // Slight right offset so the glowing real pearl altar stays visible over your shoulder.
+      cam.position.set(
+        rev.x + lerp(0.55, 0.26, dollyU) + sway,
+        rev.y + lerp(1.54, 1.58, dollyU),
+        rev.z + lerp(2.55, 0.86, dollyU),
+      )
+      cam.lookAt(rev.x + lerp(0.06, 0.04, dollyU), rev.y + lerp(1.48, 1.58, dollyU), rev.z)
+      cam.fov = lerp(56, 38, dollyU)
+      cam.updateProjectionMatrix()
+    }
+    return true
+  }
+
+  // Where an escaped raider sits: in the cabin behind the pilot before twist.
   function seat() {
     heli.root.updateMatrixWorld()
-    return vec(1.3, 1.75, 0.3).applyMatrix4(heli.root.matrixWorld)
+    return vec(0.15, 1.66, 0.25).applyMatrix4(heli.root.matrixWorld)
   }
 
   return {
-    look: p => look(p, stage), actor, update, voice, seat,
+    look: p => look(p, stage), actor, update, voice, seat, applyCinematicCamera,
     get stage() { return stage },
     get awake() { return !CALM.has(stage) },
-    get shake() { return Math.max(quake * 0.05, director.shake * 0.04) },
+    get shake() { return cinematic.active ? 0 : Math.max(quake * 0.05, director.shake * 0.04) },
     get heliYaw() { return heli.root.rotation.y },
+    get cinematic() { return cinematic },
     jolt: director.jolt,
     // Bullets that stop at the bell swing it.
     shot: (event, shooter) => ritual.shot(event, shooter),
@@ -753,13 +1072,18 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       bikeBeam.dispose()
       director.dispose()
       puffs.dispose()
+      possessedSelf.dispose()
       for (const beam of beams.values()) scene.remove(beam.cone, beam.lens)
       coneGeo.dispose()
       coneMat.dispose()
       lensMat.dispose()
       searchCone.material.dispose()
+      gibGeo.dispose()
+      gibMat.dispose()
+      boomRingGeo.dispose()
+      boomRingMat.dispose()
       heli.dispose()
-      scene.remove(pearl, torch, torch.target, search, search.target, searchCone, kingLight, ...crewLights, ...crewLights.map(l => l.target))
+      scene.remove(pearl, torch, torch.target, search, search.target, searchCone, kingLight, revealLight, gibs, boomRing, ...crewLights, ...crewLights.map(l => l.target))
       orb.geometry.dispose()
       orb.material.dispose()
       aura.material.dispose()

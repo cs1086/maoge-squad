@@ -3,20 +3,24 @@ import { movePlayer, WEAPONS, slotFor, eyeHeight, groundAt } from '../shared.js'
 import { clearPath, distance, trace } from './geometry.js'
 import { navGrid, field } from './grid.js'
 import { survivor, undead, master } from './horde.js'
-import { TIMES, RITE, SCRIPT, arrival, walls, inChamber } from '../crypt.js'
+import { TIMES, RITE, SCRIPT, BOTTOM, DEEP, arrival, walls, inChamber, inB2 } from '../crypt.js'
 
 // 喪屍模式. Up to twelve raiders wait at a locked tomb. Shooting the bell on the
 // old tree calls three exorcists, who charge into the burial chamber and seal
-// it with everyone inside. Taking the luminous pearl wakes the zombie king,
-// whose breath turns the masters into zombies, and a bite turns a raider two
-// seconds later. Knocking down the undead monk breaks his seal. Only raiders
-// who board the helicopter win. Bots fill every empty place.
+// it with everyone inside. Once sealed, killing all three masters detonates
+// the zombie king and opens a hidden passage behind his coffin to Basement
+// Floor 2 (地下二層), where the true luminous pearl rests. Entering B2 slams
+// its stone gate shut and twists every non-player NPC into a hideous,
+// rotten-toothed, endlessly grinning threat; only killing them all and taking
+// the true pearl reopens the exit to the helicopter — and its chilling twist.
 export const ZOMBIE_PLAYERS = 12
 export const TURN = 2
 export const ZOMBIE_HP = 300
 export const KING_HP = 2400
 export const GHOUL_HP = 200
-export const MASTER_HP = { monk: 1000, taoist: 400, hunter: 450 }
+export const CURSED_HP = 100
+export const CURSED_DAMAGE = 14
+export const MASTER_HP = { monk: 450, taoist: 350, hunter: 350 }
 // How long the seal's last flash keeps the chamber's undead on the floor.
 export const SHATTER_DOWN = 3.5
 // The king watches his new servants from the dais before joining in.
@@ -26,8 +30,8 @@ export const DAZE = 2
 // The client animates the same stages, so the timings live with the map.
 export { TIMES, RITE }
 const NAMES = ['阿龍', '大熊', '老K', '眼鏡仔', '阿財', '鐵頭', '小六', '阿彪', '老許', '阿萍', '黑狗', '小馬']
-const ROLES = ['human', 'bitten', 'zombie', 'king', 'escaped', 'master']
-export const STAGES = ['bell', 'arrival', 'explore', 'rising', 'fight', 'escape', 'board']
+const ROLES = ['human', 'bitten', 'zombie', 'king', 'escaped', 'master', 'cursed', 'dead']
+export const STAGES = ['bell', 'arrival', 'explore', 'rising', 'fight', 'b2open', 'b2', 'escape', 'board', 'twist']
 export const RITES = ['away', 'arrive', 'charge', 'watch', 'chant', 'guard', 'mist', 'turned']
 // Nobody bites before the masters fall.
 const CALM = new Set(['bell', 'arrival', 'explore', 'rising'])
@@ -47,19 +51,19 @@ export class ZombieMatch extends Match {
   }
 
   get crew() {
-    return this.players.filter(p => !p.king && !p.ghoul && !p.master)
+    return this.players.filter(p => !p.king && !p.ghoul && !p.master && !p.extraCursed)
   }
 
   get masters() {
     return this.players.filter(p => p.master)
   }
 
-  // After the king wakes the horde hunts and the helicopter can come.
+  // After the king wakes or explodes, the blood moon and tomb dread take over.
   get awake() {
     return !CALM.has(this.stage) || this.stage === 'rising'
   }
 
-  // Colliders for this moment: locked gates, the seal, or neither.
+  // Colliders for this moment: locked gates, the seal, B2 entry wall, or B2 door.
   get walls() {
     return walls(this.map, this)
   }
@@ -77,7 +81,7 @@ export class ZombieMatch extends Match {
         kills: 0, deaths: 0, seq: 0, bites: 0, downs: 0, escapes: 0, primary: 'claw',
       })
     }
-    this.players = this.players.filter(p => !p.ghoul)
+    this.players = this.players.filter(p => !p.ghoul && !p.extraCursed)
     this.rising = []
     this.phase = phase
     this.time = phase === 'waiting' ? 0 : TIMES.warmup
@@ -99,11 +103,18 @@ export class ZombieMatch extends Match {
     this.seal = 'none'
     this.sealedAt = 0
     this.shattered = 0
+    this.kingExploded = false
+    this.explodedAt = 0
+    this.b2Open = false
+    this.b2Door = 'none'
+    this.b2EnterAt = 0
+    this.twistAt = 0
+    this.masterProvoked = false
     this.line = null
     this.said = new Set()
     this.nagged = 0
     const t = this.map.zombie.treasure
-    this.treasure = { x: t.x, y: t.y, z: t.z, carrier: null, home: true }
+    this.treasure = { x: t.x, y: t.y, z: t.z, carrier: null, home: true, real: false }
     if (phase === 'warmup') this.round++
     for (const p of this.players) this.spawn(p)
   }
@@ -114,7 +125,7 @@ export class ZombieMatch extends Match {
       queued: false, released: true, drawing: false, pending: null, stale: 0, brain: brain(),
       turn: 0, down: 0, slow: 0, lunge: 0, feed: 0, stun: 0, speed: 1, stowed: {}, frags: 0, flashes: 0,
     }
-    if (p.ghoul) return Object.assign(p, common)
+    if (p.ghoul || p.extraCursed) return Object.assign(p, common)
     if (p.king) {
       const k = this.map.zombie.king
       // The king sleeps in his sarcophagus and cannot be hit until he wakes.
@@ -125,11 +136,11 @@ export class ZombieMatch extends Match {
       return
     }
     if (p.master) {
-      // The masters wait off stage until the bell calls them. They fight on
-      // the raiders' side, so raiders' bullets pass through them.
+      // The masters wait off stage until the bell calls them. Once the monk
+      // seals the burial chamber, raiders can turn on and kill all three.
       const pose = arrival(p.master, 0)
       Object.assign(p, common, {
-        x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, hp: 100, role: 'master', team: 'red', weapon: 'claw',
+        x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, hp: MASTER_HP[p.master], role: 'master', team: 'red', weapon: 'claw',
         ammo: 0, reserve: 0, slot: 3, lastSlot: 3, input: { yaw: pose.yaw, pitch: 0 },
       })
       return
@@ -149,8 +160,10 @@ export class ZombieMatch extends Match {
       name: bot ? NAMES[spawn] : safeName(name), primary: bot ? ['rifle', 'smg', 'rifle', 'sniper'][spawn % 4] : primary,
     }
     this.spawn(p)
-    // Nobody arrives fresh at the helicopter. Late arrivals rise with the dead.
-    if (this.phase === 'live' && this.awake) {
+    // Late arrivals in B2 join the fight inside; otherwise they rise with the dead.
+    if (this.phase === 'live' && (this.stage === 'b2open' || this.stage === 'b2') && !bot) {
+      Object.assign(p, { x: 0, z: this.map.zombie.b2.door.z - 2, y: DEEP, vy: 0 })
+    } else if (this.phase === 'live' && this.awake && this.stage !== 'twist') {
       const k = this.map.zombie.king.leap
       Object.assign(p, { x: k.x, z: k.z, y: groundAt(this.map, k.x, k.z, -5) })
       this.zombify(p)
@@ -276,7 +289,7 @@ export class ZombieMatch extends Match {
       (p.y > 0 ? 6 : p.crouch ? 0.6 : moving ? 2 : 1)
     const yaw = p.yaw + (Math.random() * 2 - 1) * spread
     const pitch = p.pitch + (Math.random() * 2 - 1) * spread
-    const hit = trace(this.map, this.players, p, yaw, pitch)
+    const hit = trace(this.walls, this.players, p, yaw, pitch)
     const eye = p.y + eyeHeight(p)
     const bell = this.bellHit(p, yaw, pitch, Math.hypot(hit.x - p.x, hit.y - eye, hit.z - p.z))
     if (bell) {
@@ -322,14 +335,18 @@ export class ZombieMatch extends Match {
     this.say('seal')
   }
 
-  // The seal closes. Anyone in a doorway is pushed into the chamber.
+  // The seal closes. Anyone in a doorway is pushed into the chamber, and the
+  // three masters become targetable so killing all three triggers the B2 twist.
   close() {
     this.seal = 'up'
     this.sealedAt = this.elapsed
     if (this.rite !== 'mist') this.enter('guard')
+    for (const p of this.masters) {
+      if (p.role === 'master' && p.hp > 0) p.team = 'blue'
+    }
     for (const door of this.map.zombie.seal.doors) {
       for (const p of this.players) {
-        if (p.y > door.y + door.h || Math.abs(p.x - door.x) >= door.w / 2 + 0.36 || Math.abs(p.z - door.z) >= door.d / 2 + 0.36) continue
+        if (p.role === 'dead' || p.y > door.y + door.h || Math.abs(p.x - door.x) >= door.w / 2 + 0.36 || Math.abs(p.z - door.z) >= door.d / 2 + 0.36) continue
         if (door.inward.z) p.z = door.z + door.inward.z * (door.d / 2 + 0.38)
         else p.x = door.x + door.inward.x * (door.w / 2 + 0.38)
       }
@@ -363,16 +380,19 @@ export class ZombieMatch extends Match {
     if (this.seal === 'up' && this.stage === 'explore' && this.crew.some(p => p.action === 'take' && p.progress > 0)) this.once('stop')
   }
 
-  // Held interaction. The pearl lies on the altar, or wherever a carrier turned.
-  // While the masters are still at work nobody can reach it.
+  // Held interaction. The decoy pearl sits on the B1 altar; after the king
+  // explodes, the real luminous pearl awaits on the B2 altar.
   action(p) {
     const t = this.treasure, spec = this.map.zombie
-    if (p.role !== 'human' || t.carrier || p.y > t.y + 0.5 || this.seal !== 'up' && this.stage === 'explore') return null
+    if (p.role !== 'human' || t.carrier || p.y > t.y + 0.6) return null
+    if (this.stage === 'explore' && this.seal !== 'up') return null
     if (CALM.has(this.stage) && this.stage !== 'explore') return null
-    const reach = t.home ? spec.treasure.r : 1.4
-    if (distance(p, t) > reach || Math.abs(p.y - (t.home ? t.y - 1.1 : t.y - 0.25)) > 1) return null
-    if (!clearPath(this.map, p, t, 0, p.y + 1.4, t.y + 0.1)) return null
-    return { key: 'take', duration: t.home ? 1.6 : 0.8 }
+    if (this.stage === 'twist') return null
+    const reach = t.home ? (t.real ? spec.b2.treasure.r : spec.treasure.r) : 1.4
+    const base = t.home ? t.y - 1.15 : t.y - 0.25
+    if (distance(p, t) > reach || Math.abs(p.y - base) > 1.35) return null
+    if (!clearPath(this.walls, p, t, 0, p.y + 1.4, t.y + 0.1)) return null
+    return { key: 'take', duration: t.real ? (t.home ? 1.2 : 0.7) : (t.home ? 1.6 : 0.8) }
   }
 
   interact(p, input) {
@@ -394,6 +414,7 @@ export class ZombieMatch extends Match {
     p.action = null
     Object.assign(t, { carrier: p.id, home: false })
     if (this.stage === 'explore') this.awaken(p)
+    else if (this.stage === 'b2') this.checkB2Unlock()
   }
 
   awaken(by) {
@@ -418,21 +439,136 @@ export class ZombieMatch extends Match {
     this.rising = spots.map((spot, i) => ({ spot, at: TIMES.rising + 1 + i * 2.2 + Math.random() }))
   }
 
-  // The king's breath has done its work: the masters are undead now.
+  // The king's breath has done its work: surviving masters are undead now.
   unleash() {
     this.stage = 'fight'
     this.time = TIMES.fight
     this.enter('turned')
     for (const p of this.masters) {
+      if (p.role === 'dead' || !p.hp) continue
       Object.assign(p, {
-        role: 'zombie', team: 'blue', hp: MASTER_HP[p.master], cooldown: DAZE, brain: brain(), down: 0, slow: DAZE, feed: 0,
+        role: 'zombie', team: 'blue', hp: Math.min(p.hp || MASTER_HP[p.master], MASTER_HP[p.master]),
+        cooldown: DAZE, brain: brain(), down: 0, slow: DAZE, feed: 0,
       })
+    }
+    if (this.masters.every(m => !m.hp)) this.explodeKing()
+  }
+
+  resupply(p) {
+    const gun = WEAPONS[p.weapon]
+    if (gun?.mag > 0) p.reserve = Math.max(p.reserve, gun.reserve)
+    for (const key of [p.primary, 'pistol']) {
+      if (p.stowed[key]) p.stowed[key].reserve = Math.max(p.stowed[key].reserve, WEAPONS[key].reserve)
     }
   }
 
-  // The seal shatters when the undead monk falls, or fades in time. The
-  // burst of its light throws every undead body in the chamber to the floor,
-  // which gives the living a head start.
+  // All three masters are dead after the seal: the zombie king violently
+  // explodes, the B1 seal shatters, and the hidden passage behind the coffin
+  // opens down to Basement Floor 2 where the real pearl waits.
+  explodeKing() {
+    if (this.kingExploded) return
+    this.kingExploded = true
+    this.explodedAt = this.elapsed
+    this.b2Open = true
+    this.seal = 'broken'
+    this.shattered = this.elapsed
+    this.stage = 'b2open'
+    this.time = TIMES.b2open
+    this.rising = []
+    this.line = null
+    const king = this.players.find(p => p.king)
+    if (king) Object.assign(king, { hp: 0, down: 0, role: 'dead', feed: 0, lunge: 0 })
+    for (const p of this.players) {
+      if (p.ghoul) Object.assign(p, { hp: 0, down: 0, role: 'dead', feed: 0 })
+    }
+    // Cure any player who was mid-bite on the last shot so they can enter B2.
+    for (const p of this.crew) {
+      if (p.role === 'bitten') Object.assign(p, { role: 'human', turn: 0, hp: 100 })
+      if (p.role === 'human') this.resupply(p)
+    }
+    const b2t = this.map.zombie.b2.treasure
+    this.treasure = { x: b2t.x, y: b2t.y, z: b2t.z, carrier: null, home: true, real: true }
+  }
+
+  // Players step into Basement Floor 2: the heavy stone gate slams shut, and
+  // every non-player NPC twists into a hideous rotten-toothed grinning threat.
+  enterB2() {
+    if (this.stage !== 'b2open') return
+    this.stage = 'b2'
+    this.b2Door = 'shut'
+    this.time = TIMES.b2
+    const spec = this.map.zombie.b2
+    // Pull any living human still on the B2 stairs or behind the gate inside.
+    let pulled = 0
+    for (const p of this.crew) {
+      if (p.bot || p.role !== 'human' || !p.hp) continue
+      this.resupply(p)
+      if (!inB2(this.map, p) || p.z > spec.door.z - 0.8) {
+        const offset = (pulled % 3 - 1) * 0.9
+        Object.assign(p, { x: offset, z: spec.door.z - 1.5 - Math.floor(pulled / 3) * 0.9, y: DEEP, vy: 0 })
+        pulled++
+      }
+    }
+    const bots = this.crew.filter(p => p.bot)
+    bots.forEach((p, i) => {
+      const spot = spec.spots[i % spec.spots.length]
+      const at = inB2(this.map, p) && p.z < spec.door.z - 1.2 && p.hp > 0 ? { x: p.x, z: p.z, y: DEEP } : spot
+      const yaw = Math.atan2(at.x, at.z - (spec.door.z - 2))
+      Object.assign(p, {
+        x: at.x, y: at.y, z: at.z, vy: 0, yaw, pitch: 0, crouch: false,
+        role: 'cursed', team: 'blue', hp: CURSED_HP, weapon: 'claw',
+        ammo: 0, reserve: 0, slot: 3, lastSlot: 3, stowed: {}, frags: 0, flashes: 0,
+        cooldown: 1.8 + (i % 4) * 0.25, reload: 0, progress: 0, turn: 0, down: 0,
+        slow: 0, feed: 0, stun: 0, flash: 0, brain: brain(), input: { yaw, pitch: 0 },
+      })
+    })
+    // In bot-free rooms (e.g. solo without bots or 12 humans), spawn cursed NPCs
+    // so the B2 ambush always plays out.
+    if (!bots.length) {
+      for (let i = 0; i < 6; i++) {
+        const spot = spec.spots[i % spec.spots.length]
+        const yaw = Math.atan2(spot.x, spot.z - (spec.door.z - 2))
+        const npc = {
+          id: String(this.nextId++), team: 'blue', extraCursed: true, bot: true, name: NAMES[i], spawn: -1,
+          kills: 0, deaths: 0, seq: 0, bites: 0, downs: 0, escapes: 0, primary: 'claw',
+        }
+        this.spawn(npc)
+        Object.assign(npc, {
+          x: spot.x, y: spot.y, z: spot.z, vy: 0, yaw, pitch: 0, role: 'cursed', hp: CURSED_HP,
+          weapon: 'claw', ammo: 0, reserve: 0, slot: 3, lastSlot: 3, cooldown: 1.8 + (i % 3) * 0.3,
+          input: { yaw, pitch: 0 },
+        })
+        this.players.push(npc)
+      }
+    }
+  }
+
+  checkB2Unlock() {
+    if (this.stage !== 'b2') return
+    const cursedAlive = this.players.some(p => p.role === 'cursed' && p.hp > 0)
+    const gotPearl = this.treasure.real && (!this.treasure.home || !!this.treasure.carrier)
+    if (!cursedAlive && gotPearl) this.unlockB2()
+  }
+
+  unlockB2() {
+    if (this.stage !== 'b2') return
+    this.b2Door = 'open'
+    this.stage = 'escape'
+    this.time = TIMES.escape
+    this.heli = 'inbound'
+  }
+
+  startTwist() {
+    if (this.stage === 'twist') return
+    this.stage = 'twist'
+    this.time = TIMES.twist
+    this.twistAt = this.elapsed
+    this.heli = 'leaving'
+    this.grenades = []
+    for (const p of this.players) p.reload = p.progress = p.flash = 0
+  }
+
+  // Fallback if the sealed fight times out without killing all three masters.
   shatter() {
     if (this.seal !== 'up') return
     this.seal = 'broken'
@@ -456,6 +592,9 @@ export class ZombieMatch extends Match {
     Object.assign(p, { x: pad.x, z: pad.z, y: 0 })
     p.escapes++
     this.escaped++
+    if (this.kingExploded && !this.crew.some(q => !q.bot && (q.role === 'human' || q.role === 'bitten') && q.hp > 0)) {
+      this.startTwist()
+    }
   }
 
   infect(victim, by) {
@@ -477,10 +616,11 @@ export class ZombieMatch extends Match {
 
   impact(id, weapon, { x, y, z, victim }, damage, head = false) {
     let kill = false
+    let explodeNow = false
     const attacker = this.players.find(p => p.id === id)
     if (victim?.king) {
       // Bullets only slow the king. A headshot staggers him and a frag
-      // knocks him down for a moment. He cannot be killed.
+      // knocks him down for a moment. He explodes only when all 3 masters fall.
       if (this.stage !== 'rising' && !victim.down && victim.hp > 0) {
         if (weapon === 'frag' && damage >= 35) {
           kill = true
@@ -491,6 +631,31 @@ export class ZombieMatch extends Match {
           victim.stun = 2.4
         } else victim.slow = Math.max(victim.slow, 0.25)
       }
+    } else if (victim?.master && this.seal === 'up' && victim.hp > 0 && !victim.down) {
+      // Once the monk seals the chamber, all three masters can be killed permanently.
+      victim.hp = Math.max(0, victim.hp - damage)
+      victim.slow = Math.max(victim.slow, 0.35)
+      if (victim.role === 'master' && !this.masterProvoked) {
+        this.masterProvoked = true
+        this.say(victim.master === 'monk' ? 'betray' : 'mad')
+      }
+      if (!victim.hp) {
+        kill = true
+        victim.role = 'dead'
+        victim.down = 0
+        victim.feed = 0
+        if (this.masters.every(m => !m.hp)) explodeNow = true
+      }
+    } else if (victim?.role === 'cursed' && victim.hp > 0) {
+      // Grinning cursed NPCs in Basement Floor 2 die permanently when shot.
+      victim.hp = Math.max(0, victim.hp - damage)
+      victim.slow = Math.max(victim.slow, 0.25)
+      if (!victim.hp) {
+        kill = true
+        victim.role = 'dead'
+        victim.down = 0
+        victim.feed = 0
+      }
     } else if (victim?.role === 'zombie' && victim.hp > 0 && !victim.down) {
       // Only the dead take damage here. Raiders can only be bitten.
       victim.hp = Math.max(0, victim.hp - damage)
@@ -498,7 +663,6 @@ export class ZombieMatch extends Match {
       if (!victim.hp) {
         kill = true
         victim.down = victim.ghoul ? 5.5 : 4.5
-        if (victim.master === 'monk') this.shatter()
       }
     }
     if (kill) {
@@ -512,21 +676,25 @@ export class ZombieMatch extends Match {
       type: 'shot', id, weapon, x: rounded(x), y: rounded(y), z: rounded(z),
       hit: victim?.id ?? null, kill, head,
     })
+    if (explodeNow) this.explodeKing()
+    if (victim?.role === 'dead' && this.stage === 'b2') this.checkB2Unlock()
   }
 
-  // While the seal stands, nobody bites across it.
+  // While the seal or B2 gate stands, nobody strikes across it.
   biteTarget(p, range) {
     const y = p.y + eyeHeight(p)
     const dx = -Math.sin(p.yaw), dz = -Math.cos(p.yaw)
     const sealed = this.seal === 'up', side = sealed && inChamber(this.map, p)
+    const locked = this.b2Door === 'shut', deep = locked && inB2(this.map, p)
     let best = null, nearest = range
     for (const q of this.players) {
-      if (q.role !== 'human') continue
+      if (q.role !== 'human' || !q.hp) continue
       const x = q.x - p.x, z = q.z - p.z, d = Math.hypot(x, z)
       if (d > nearest || Math.abs(q.y - p.y) > 1.6) continue
       if (d > 0.45 && (x * dx + z * dz) / d < 0.55) continue
       if (sealed && inChamber(this.map, q) !== side) continue
-      if (!clearPath(this.map, p, q, 0, y - 0.3, q.y + 1.2)) continue
+      if (locked && inB2(this.map, q) !== deep) continue
+      if (!clearPath(this.walls, p, q, 0, y - 0.3, q.y + 1.2)) continue
       nearest = d
       best = q
     }
@@ -536,6 +704,31 @@ export class ZombieMatch extends Match {
   bite(p, input) {
     p.cooldown = Math.max(0, p.cooldown - STEP)
     if (!input.fire || p.cooldown > 1e-7 || CALM.has(this.stage)) return
+    if (p.role === 'cursed') {
+      const range = 1.65
+      p.cooldown = 1.25
+      const victim = this.biteTarget(p, range)
+      const y = p.y + eyeHeight(p)
+      const point = victim ? { x: victim.x, y: victim.y + 1.25, z: victim.z } :
+        { x: p.x - Math.sin(p.yaw) * range, y: y + Math.sin(p.pitch) * range, z: p.z - Math.cos(p.yaw) * range }
+      let kill = false
+      if (victim) {
+        victim.hp = Math.max(0, victim.hp - CURSED_DAMAGE)
+        p.feed = 0.45
+        if (!victim.hp) {
+          kill = true
+          victim.role = 'dead'
+          victim.deaths++
+          p.kills++
+          if (this.treasure.carrier === victim.id) this.drop(victim)
+        }
+      }
+      this.shots.push({
+        type: 'shot', id: p.id, weapon: 'claw', x: rounded(point.x), y: rounded(point.y), z: rounded(point.z),
+        hit: victim?.id ?? null, kill, head: false,
+      })
+      return
+    }
     const range = p.king ? 2.25 : WEAPONS.claw.range
     p.cooldown = p.king ? 0.85 : WEAPONS.claw.interval
     const victim = this.biteTarget(p, range)
@@ -609,9 +802,10 @@ export class ZombieMatch extends Match {
 
   speedOf(p) {
     if (p.role === 'bitten') return 0.55
-    // The cursed pearl weighs its carrier down.
-    if (p.role === 'human') return this.treasure.carrier === p.id ? 0.88 : 1
+    // The cursed pearl weighs its carrier down slightly.
+    if (p.role === 'human') return this.treasure.carrier === p.id ? 0.92 : 1
     if (p.feed > 0) return 0
+    if (p.role === 'cursed') return p.slow > 0 ? 0.32 : 0.48
     if (p.ghoul) return p.slow > 0 ? 0.5 : 0.8
     if (p.master === 'taoist') return p.slow > 0 ? 0.62 : 1.02
     if (p.role === 'zombie') return p.slow > 0 ? 0.58 : 0.95
@@ -620,7 +814,7 @@ export class ZombieMatch extends Match {
   }
 
   step(p) {
-    if (p.role === 'escaped') return
+    if (p.role === 'escaped' || p.role === 'dead' || this.stage === 'twist') return
     if (p.king && !this.awake) return
     if (p.king && this.stage === 'rising') return this.wake(p)
     if (p.king && this.stage === 'fight' && this.elapsed - this.riteAt < KING_WAIT) return this.watch(p)
@@ -644,7 +838,8 @@ export class ZombieMatch extends Match {
     p.pending = null
     p.stale += STEP
     if (!p.bot && p.stale > 0.5) p.input = { yaw: p.yaw, pitch: p.pitch }
-    const input = p.bot ? (p.role === 'zombie' || p.role === 'king' ? undead(this, p, STEP) : survivor(this, p, STEP)) : pending ?? p.input
+    const hostile = p.role === 'zombie' || p.role === 'king' || p.role === 'cursed'
+    const input = p.bot ? (hostile ? undead(this, p, STEP) : survivor(this, p, STEP)) : pending ?? p.input
     p.speed = this.speedOf(p)
     movePlayer(p, input, this.walls, STEP)
     if (p.role === 'bitten') {
@@ -691,12 +886,19 @@ export class ZombieMatch extends Match {
     if (this.stage === 'explore') return this.seal === 'up' && this.awaken(null)
     if (this.stage === 'rising') return this.unleash()
     if (this.stage === 'fight') return this.shatter()
+    if (this.stage === 'b2open') return this.enterB2()
+    if (this.stage === 'b2') return this.finish('blue', '石門永遠封閉，無人生還')
     if (this.stage === 'escape') {
       this.stage = 'board'
       this.time = TIMES.board
       this.heli = 'landed'
       return
     }
+    if (this.stage === 'board') {
+      if (this.escaped > 0 && this.kingExploded) return this.startTwist()
+      return this.conclude(true)
+    }
+    if (this.stage === 'twist') return this.finish('red', '你從未離開過地下二層…… THE END')
     this.conclude(true)
   }
 
@@ -725,6 +927,7 @@ export class ZombieMatch extends Match {
     this.elapsed += STEP
     if (this.time < 1e-7) this.advance()
     if (this.phase !== 'live') return
+    if (this.stage === 'twist') return
     this.script()
     if (this.awake) {
       const since = this.elapsed - this.woke
@@ -733,8 +936,26 @@ export class ZombieMatch extends Match {
     }
     for (const p of this.players) this.step(p)
     this.updateGrenades()
-    if (this.awake && !this.players.some(p => p.role === 'human' || p.role === 'bitten')) {
-      this.conclude(false)
+    // Once a human steps into Basement Floor 2, slam the B2 door shut.
+    if (this.stage === 'b2open') {
+      const humans = this.crew.filter(p => !p.bot && p.role === 'human' && p.hp > 0)
+      const inside = humans.filter(p => inB2(this.map, p) && p.z < this.map.zombie.b2.door.z - 1.2)
+      if (humans.length && inside.length === humans.length) this.enterB2()
+      else if (inside.length) {
+        if (!this.b2EnterAt) this.b2EnterAt = this.elapsed
+        else if (this.elapsed - this.b2EnterAt >= 5) this.enterB2()
+      }
+    }
+    if (this.stage === 'b2') {
+      const livingHumans = this.crew.some(p => !p.bot && p.role === 'human' && p.hp > 0)
+      if (!livingHumans && this.crew.some(p => !p.bot)) {
+        this.finish('blue', '你沒能活著離開地下二層')
+        return
+      }
+    }
+    if (this.awake && this.stage !== 'twist' && !this.players.some(p => p.role === 'human' || p.role === 'bitten')) {
+      if (this.escaped > 0 && this.kingExploded) this.startTwist()
+      else this.conclude(false)
     }
   }
 
@@ -753,7 +974,12 @@ export class ZombieMatch extends Match {
       zombie: {
         stage: this.stage, heli: this.heli, elapsed: rounded(this.elapsed), awakener: this.awakener ?? null,
         ringer: this.ringer, rite: this.rite, riteTime: rounded(this.elapsed - this.riteAt), seal: this.seal, line,
-        treasure: { x: rounded(this.treasure.x), y: rounded(this.treasure.y), z: rounded(this.treasure.z), carrier: this.treasure.carrier, home: this.treasure.home },
+        b2Open: this.b2Open, b2Door: this.b2Door, kingExploded: this.kingExploded,
+        twistTime: this.stage === 'twist' ? rounded(this.elapsed - this.twistAt) : 0,
+        treasure: {
+          x: rounded(this.treasure.x), y: rounded(this.treasure.y), z: rounded(this.treasure.z),
+          carrier: this.treasure.carrier, home: this.treasure.home, real: !!this.treasure.real,
+        },
       },
     }
   }

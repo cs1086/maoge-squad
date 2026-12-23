@@ -1,6 +1,6 @@
 import {Vector3} from 'three'
 import {maps} from './maps.js'
-import {inChamber} from './crypt.js'
+import {inChamber,inB2} from './crypt.js'
 import {WEAPONS,eyeHeight,SLOTS} from './shared.js'
 import {$,mapNames,modeNames,weaponArt,icon,safeText,isGun,classes,branded,drawCrosshair,crosshairColors} from './ui.js'
 import {cue} from './audio.js'
@@ -9,10 +9,10 @@ const colors={red:'#ff7461',blue:'#62c5ff'}
 const teamName={red:'攻方',blue:'守方'}
 // 喪屍模式: raiders against the undead. Bone for the living, jade for the dead.
 const crypt={red:'#eadcb8',blue:'#79d9a8'}
-const roleName={human:'倖存者',bitten:'已感染',zombie:'殭屍',escaped:'已逃脫',king:'殭屍王'}
-const stageName={bell:'敲響古鐘',arrival:'大師駕到',explore:'探索古墓',rising:'屍王甦醒',fight:'殊死戰',escape:'直升機抵達中',board:'直升機已降落'}
+const roleName={human:'倖存者',bitten:'已感染',zombie:'殭屍',escaped:'已逃脫',king:'殭屍王',cursed:'詭笑者',dead:'已陣亡',master:'大師'}
+const stageName={bell:'敲響古鐘',arrival:'大師駕到',explore:'探索古墓',rising:'屍王甦醒',fight:'殊死戰',b2open:'棺後密道',b2:'地下二層',escape:'直升機抵達中',board:'直升機已降落',twist:'逃出生天？'}
 const asleep=stage=>stage==='bell'||stage==='arrival'||stage==='explore'
-const maxHp={king:2400,ghoul:200,zombie:300}
+const maxHp={king:2400,ghoul:200,zombie:300,cursed:100}
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
 const timeText=n=>[Math.floor(n/60),n%60].map(v=>String(v).padStart(2,'0')).join(':')
 const two=n=>String(n).padStart(2,'0')
@@ -49,26 +49,43 @@ function prompt(s,p,map) {
   return p.team==='red'&&map.sites.some(site=>dist(p,site)<=site.r)?'安裝炸彈':''
 }
 const living=p=>p.role==='human'||p.role==='bitten'
+const masterTag={monk:'僧',taoist:'道',hunter:'師'}
 function graveTasks(s,p,map){
-  const z=s.zombie,spec=map.zombie
-  if(s.winner||!z||!living(p))return []
+  const z=s.zombie,spec=map.zombie,B=map.b1??map.bottom
+  if(s.winner||!z||!living(p)||z.stage==='twist')return []
   if(z.stage==='bell')return [{x:spec.bell.x,y:spec.bell.y-.6,z:spec.bell.z,label:'鐘'}]
-  if(z.stage==='explore'&&z.seal==='none')return [{x:0,y:map.bottom,z:-51,label:'室'}]
-  if(z.stage==='explore'&&!z.treasure.carrier)return [{x:z.treasure.x,y:z.treasure.y,z:z.treasure.z,label:'珠'}]
-  if(z.stage==='fight'&&inChamber(map,p)){
-    // Knocking down the undead monk breaks his seal.
-    const monk=s.players.find(q=>q.kind==='monk'&&q.role==='zombie'&&q.hp>0)
-    return monk?[{x:monk.x,y:monk.y+1.4,z:monk.z,label:'僧'}]:[]
+  if(z.stage==='explore'&&z.seal==='none')return [{x:0,y:B,z:-51,label:'室'}]
+  if((z.stage==='explore'&&z.seal==='up')||z.stage==='fight'){
+    const targets=s.players.filter(q=>masterTag[q.kind]&&q.hp>0&&q.role!=='dead')
+      .map(q=>({x:q.x,y:q.y+1.4,z:q.z,label:masterTag[q.kind],hot:true}))
+    if(targets.length)return targets
   }
-  if(z.stage==='escape'||z.stage==='board')return [{x:spec.heli.x,y:0,z:spec.heli.z,label:'H'}]
+  if(z.stage==='b2open'){
+    if(p.z>-61.5)return [{x:0,y:B+1.2,z:-61.2,label:'二層'}]
+    return [{x:spec.b2.treasure.x,y:spec.b2.treasure.y,z:spec.b2.treasure.z,label:'真珠'}]
+  }
+  if(z.stage==='b2'){
+    const list=[]
+    if(!z.treasure.carrier&&z.treasure.home)list.push({x:z.treasure.x,y:z.treasure.y,z:z.treasure.z,label:'真珠'})
+    const cursed=s.players.filter(q=>q.role==='cursed'&&q.hp>0)
+    if(cursed.length<=4)for(const q of cursed)list.push({x:q.x,y:q.y+1.4,z:q.z,label:'詭',hot:true})
+    return list
+  }
+  if(z.stage==='escape'||z.stage==='board'){
+    if(inB2(map,p))return [{x:0,y:map.bottom+1.4,z:-78,label:'出口'}]
+    return [{x:spec.heli.x,y:0,z:spec.heli.z,label:'H'}]
+  }
   return []
 }
 function graveMission(s,p,map){
   const z=s.zombie
   if(s.phase==='warmup')return '整裝待發　古墓大門深鎖'
+  if(z.stage==='twist')return ''
+  if(p.role==='dead')return '你已陣亡，等待下回合'
   if(p.role==='escaped')return '你已登上直升機，等待起飛'
   if(p.role==='bitten')return '你被咬了……屍毒正在蔓延'
   const inside=inChamber(map,p)
+  const mastersLeft=s.players.filter(q=>masterTag[q.kind]&&q.hp>0&&q.role!=='dead').length
   if(p.role==='zombie'){
     if(z.stage==='rising')return '屍王甦醒，群屍出棺'
     return z.stage==='fight'?'封印未破，咬住困在主墓室的人':'追上倖存者，咬住他們'
@@ -78,20 +95,32 @@ function graveMission(s,p,map){
   if(z.stage==='explore'){
     if(z.seal==='none')return z.rite==='charge'?'跟著大師們進入主墓室':inside?'待在主墓室，大師正在佈陣':'大師要封印主墓室了，快進去！'
     if(z.seal==='chant')return '金光封印中……'
-    return inside?'趁大師不注意，奪取夜明珠':'主墓室已被封印'
+    return '入口已封印！殺光三位大師（剩餘 '+mastersLeft+' 人）揭開棺後密道'
   }
   if(z.stage==='rising')return inside?'屍王噴出屍毒……大師們不對勁！':'屍王甦醒了！'
-  if(z.stage==='fight')return inside?'擊倒屍變的老和尚，破除封印！':'封印未破，主墓室裡殺聲震天'
-  if(z.stage==='escape')return z.treasure.carrier===p.id?'帶著夜明珠逃往直升機':'逃出古墓，前往直升機降落點'
+  if(z.stage==='fight')return '殺光三位屍變大師（剩餘 '+mastersLeft+' 人）引爆屍王！'
+  if(z.stage==='b2open')return '屍王爆裂！從棺材後方進入地下二層，尋找夜明珠真品'
+  if(z.stage==='b2'){
+    const cursedLeft=s.players.filter(q=>q.role==='cursed'&&q.hp>0).length
+    const hasReal=z.treasure.real&&(!z.treasure.home||!!z.treasure.carrier)
+    if(cursedLeft&&!hasReal)return '石門已關閉！殺光詭笑的隊友（剩餘 '+cursedLeft+' 人）並拿取夜明珠真品'
+    if(cursedLeft)return '已取得夜明珠真品！殺光所有詭笑的人才能離開（剩餘 '+cursedLeft+' 人）'
+    return '詭笑者已全滅！拿取夜明珠真品開啟石門'
+  }
+  if(z.stage==='escape')return z.treasure.carrier===p.id?'帶著夜明珠真品逃往直升機':'石門已開！逃出古墓，前往直升機降落點'
   return '直升機已降落！快登機！'
 }
 function gravePrompt(s,p){
   if(s.phase!=='live'||p.role!=='human')return ''
   const z=s.zombie,t=z.treasure
+  if(z.stage==='twist')return ''
   // The masters keep everyone from the pearl until their seal is up.
   if(t.carrier||z.stage==='explore'&&z.seal!=='up'||asleep(z.stage)&&z.stage!=='explore'||z.stage==='rising')return ''
-  const near=dist(p,t)<=(t.home?1.9:1.4)&&Math.abs(p.y-(t.home?t.y-1.1:t.y-.25))<1
-  return near?(t.home?'取得夜明珠':'撿起夜明珠'):''
+  const reach=t.home?(t.real?2.1:1.9):1.4
+  const base=t.home?t.y-1.15:t.y-.25
+  const near=dist(p,t)<=reach&&Math.abs(p.y-base)<1.35
+  const label=t.real?'夜明珠真品':'夜明珠'
+  return near?(t.home?'取得'+label:'撿起'+label):''
 }
 const roomLabel=room=>room.mode==='practice'?'單人練習':'房號 '+safeText(room.code)
 function table(state,me,room,latency) {
@@ -106,11 +135,11 @@ function table(state,me,room,latency) {
   return '<div class="roomline"><b>'+mapNames[room.map]+'</b><span>'+modeNames[room.map]+'　／　先奪 5 回合　／　'+roomLabel(room)+'</span><em>'+population+'</em></div><div class="squads">'+teamPanel('red')+teamPanel('blue')+'</div>'
 }
 function graveTable(state,me,room,latency) {
-  const status={human:'倖存',bitten:'感染中',zombie:'屍變',escaped:'已逃脫'}
+  const status={human:'倖存',bitten:'感染中',zombie:'屍變',escaped:'已逃脫',cursed:'詭笑中',dead:'陣亡'}
   const crew=state.players.filter(p=>p.kind==='raider')
     .sort((a,b)=>b.escapes-a.escapes||b.downs-a.downs||b.bites-a.bites)
-  const rows=crew.map(p=>'<div class="row'+(p.id===me.id?' me':'')+(p.role==='zombie'?' dead':'')+'"><span>'+
-    (p.bot?'<small>AI</small>':'')+safeText(p.name)+'</span><span class="st '+p.role+'">'+status[p.role]+'</span><span>'+p.bites+'</span><span>'+p.downs+'</span><span>'+p.escapes+'</span></div>')
+  const rows=crew.map(p=>'<div class="row'+(p.id===me.id?' me':'')+(p.role==='zombie'||p.role==='dead'?' dead':'')+'"><span>'+
+    (p.bot?'<small>AI</small>':'')+safeText(p.name)+'</span><span class="st '+p.role+'">'+(status[p.role]||p.role)+'</span><span>'+p.bites+'</span><span>'+p.downs+'</span><span>'+p.escapes+'</span></div>')
   const population=(room.mode==='practice'?'AI 補位':crew.filter(p=>!p.bot).length+' / 12 人　'+latency+' ms')
   return '<div class="roomline"><b>'+mapNames[room.map]+'</b><span>喪屍模式　／　'+roomLabel(room)+'</span><em>'+population+'</em></div>'+
     '<section class="crew" style="--sidecolor:'+crypt.red+'"><header><b>盜墓隊</b><small>逃脫 '+state.score.red+'　／　屍變 '+state.score.blue+'</small></header>'+
@@ -118,36 +147,38 @@ function graveTable(state,me,room,latency) {
 }
 function radar(map){
   const ctx=$('minimap').getContext('2d')
-  const scale=330/map.depth,base=document.createElement('canvas')
+  const spanW=map.cells?map.cells.w:map.width, spanD=map.cells?map.cells.d:map.depth
+  const cx=map.cells?map.cells.x0+spanW/2:0, cz=map.cells?map.cells.z0+spanD/2:0
+  const scale=330/Math.max(spanW,spanD),base=document.createElement('canvas')
   base.width=base.height=370
   const bg=base.getContext('2d')
   const zombie=!!map.zombie
-  bg.translate(185,185)
+  bg.translate(185-cx*scale,185-cz*scale)
   bg.scale(scale,scale)
   bg.fillStyle=zombie?'#1b1a15c4':'#18242ac4'
-  bg.fillRect(-map.width/2,-map.depth/2,map.width,map.depth)
+  bg.fillRect(cx-spanW/2,cz-spanD/2,spanW,spanD)
   bg.strokeStyle='#ffffff0d'
   bg.lineWidth=.2
-  for(let x=-map.width/2+8;x<map.width/2;x+=8){bg.beginPath();bg.moveTo(x,-map.depth/2);bg.lineTo(x,map.depth/2);bg.stroke()}
-  for(let z=-map.depth/2+8;z<map.depth/2;z+=8){bg.beginPath();bg.moveTo(-map.width/2,z);bg.lineTo(map.width/2,z);bg.stroke()}
+  for(let x=cx-spanW/2+8;x<cx+spanW/2;x+=8){bg.beginPath();bg.moveTo(x,cz-spanD/2);bg.lineTo(x,cz+spanD/2);bg.stroke()}
+  for(let z=cz-spanD/2+8;z<cz+spanD/2;z+=8){bg.beginPath();bg.moveTo(cx-spanW/2,z);bg.lineTo(cx+spanW/2,z);bg.stroke()}
   if(map.cells){
-    // Carved maps: the walkable cells form the plan; tomb rooms are darker stone.
+    // Carved maps: the walkable cells form the plan; tomb rooms are darker stone, B2 deeper slate.
     const {w,d,x0,z0,floor}=map.cells
     for(let j=0;j<d;j++)for(let i=0;i<w;i++){
       const f=floor[j*w+i]
       if(Number.isNaN(f))continue
-      bg.fillStyle=f<-.1?'#565a52':'#2e3d31'
+      bg.fillStyle=f<-6.5?'#3f3137':f<-.1?'#565a52':'#2e3d31'
       bg.fillRect(x0+i-.03,z0+j-.03,1.06,1.06)
     }
   }
   for(const b of map.boxes){
-    if(map.cells&&['rock','ceiling','earth','step'].includes(b.kind))continue
+    if(map.cells&&['rock','ceiling','earth','step','slab','bound'].includes(b.kind))continue
     bg.fillStyle=b.h>3?'#9aa8ae':'#64737a'
     bg.fillRect(b.x-b.w/2,b.z-b.d/2,b.w,b.d)
   }
   bg.strokeStyle='#ffffff59'
   bg.lineWidth=.35
-  bg.strokeRect(-map.width/2,-map.depth/2,map.width,map.depth)
+  bg.strokeRect(cx-spanW/2,cz-spanD/2,spanW,spanD)
   // The moving parts are drawn once into sprites: the view cone with the
   // player arrow, and a chip per objective label and colour. A frame is then a
   // few drawImage calls rather than paths, strokes, a gradient and text.
@@ -201,17 +232,18 @@ function radar(map){
     ctx.setTransform(1,0,0,1,0,0)
     ctx.clearRect(0,0,370,370)
     ctx.drawImage(base,0,0)
+    const rx=x=>185+(x-cx)*scale, rz=z=>185+(z-cz)*scale
     for(const point of objectives){
       const label=point.label[0]
-      ctx.drawImage(chip(label,state.bomb||point.label==='僧'?HOT:OBJECTIVE),Math.round(165+point.x*scale),Math.round(165+point.z*scale))
+      ctx.drawImage(chip(label,state.bomb||point.hot?HOT:OBJECTIVE),Math.round(rx(point.x)-20),Math.round(rz(point.z)-20))
     }
-    // The dead smell the living. Raiders only see each other.
+    // The dead smell the living. Raiders see living teammates, and cursed enemies in B2.
     const hunter=zombie&&p.role==='zombie'
     ctx.beginPath()
     for(const other of state.players){
       if(other.id===p.id)continue
       if(zombie?!living(other):other.team!==p.team||!other.hp)continue
-      const x=185+other.x*scale,y=185+other.z*scale
+      const x=rx(other.x),y=rz(other.z)
       ctx.moveTo(x+7,y)
       ctx.arc(x,y,7,0,Math.PI*2)
     }
@@ -219,8 +251,19 @@ function radar(map){
     ctx.strokeStyle='#071016'
     ctx.lineWidth=2.5
     ctx.fill();ctx.stroke()
+    if(zombie&&state.zombie?.stage==='b2'){
+      ctx.beginPath()
+      for(const other of state.players){
+        if(other.role!=='cursed'||!other.hp)continue
+        const x=rx(other.x),y=rz(other.z)
+        ctx.moveTo(x+6,y)
+        ctx.arc(x,y,6,0,Math.PI*2)
+      }
+      ctx.fillStyle='#ff4838'
+      ctx.fill();ctx.stroke()
+    }
     const cos=Math.cos(yaw),sin=Math.sin(yaw)
-    ctx.setTransform(cos,-sin,sin,cos,185+p.x*scale,185+p.z*scale)
+    ctx.setTransform(cos,-sin,sin,cos,rx(p.x),rz(p.z))
     ctx.drawImage(arrow,-70,-70)
   }
 }
@@ -243,8 +286,9 @@ export function hud(room,profile={}){
   const canvas=$('overlay'),ctx=canvas.getContext('2d'), screen=new Vector3()
   const touch=matchMedia('(pointer:coarse)').matches
   const el={}
-  for(const id of ['hud','red','blue','round','timer','mission','team','hp','life','infection','spectate','outcome','scoreboard','gun','mag','ammo','reserve','blind','activity','damage','frag','scope','feed','omen','fps','location','belt'])el[id]=$(id)
+  for(const id of ['hud','red','blue','round','timer','mission','team','hp','life','infection','spectate','outcome','scoreboard','gun','mag','ammo','reserve','blind','activity','damage','frag','scope','feed','omen','cinematic','fps','location','belt'])el[id]=$(id)
   const root=el.hud, hpBar=el.life.querySelector('.bar b'), countdown=el.infection.querySelector('span')
+  const cineEl={root:el.cinematic,curtain:el.cinematic.querySelector('.curtain'),cap:el.cinematic.querySelector('.cap'),theend:el.cinematic.querySelector('.theend')}
   const banner={kicker:el.outcome.querySelector('small'),title:el.outcome.querySelector('b'),line:el.outcome.querySelector('span')}
   const act={label:el.activity.querySelector('b'),fill:el.activity.querySelector('span')}
   const feed=[], threats=new Map(), stamps=new Map()
@@ -410,7 +454,7 @@ export function hud(room,profile={}){
       if(d<1.5||point.carrier===p.id)continue
       const y=(point.y??0)+Math.min(4,1.1+d*.075)
       screen.set(point.x,y,point.z).project(camera)
-      const color=s.bomb||point.label==='僧'?HOT:OBJECTIVE
+      const color=s.bomb||point.hot?HOT:OBJECTIVE
       const visible=screen.z<1&&screen.z>0&&Math.abs(screen.x)<.94&&Math.abs(screen.y)<.9
       if(visible){
         // Keep the marker clear of the score bar and the bottom panels.
@@ -569,19 +613,20 @@ export function hud(room,profile={}){
   function graveHud(s,me,p,left,end){
     const z=s.zombie
     const alive=s.players.filter(living).length
-    const undead=s.players.filter(q=>q.role==='zombie'||q.role==='king'&&!asleep(z.stage)).length
+    const cursedCount=s.players.filter(q=>q.role==='cursed'&&q.hp>0).length
+    const undead=z.stage==='b2'?cursedCount:s.players.filter(q=>q.role==='zombie'||q.role==='king'&&!asleep(z.stage)&&q.role!=='dead').length
     const escaped=s.players.filter(q=>q.role==='escaped').length
     html(el.red,'<span class="side"><em>倖存者</em>'+(escaped?'<small>已逃 '+escaped+'</small>':'')+'</span><b>'+alive+'</b>')
-    html(el.blue,'<span class="side"><em>殭屍</em></span><b>'+undead+'</b>')
+    html(el.blue,'<span class="side"><em>'+(z.stage==='b2'?'詭笑者':'殭屍')+'</em></span><b>'+undead+'</b>')
     const name=z.stage==='explore'&&z.seal!=='none'?'金光封印':stageName[z.stage]
     text(el.round,s.phase==='warmup'?'準備進入':end?'回合結束':name)
     text(el.timer,timeText(left))
-    const pressing=z.stage==='fight'||z.stage==='escape'||z.stage==='board'||z.stage==='explore'&&z.seal==='up'
+    const pressing=z.stage==='fight'||z.stage==='b2'||z.stage==='escape'||z.stage==='board'||z.stage==='explore'&&z.seal==='up'
     el.timer.className=s.phase==='live'&&left<=10&&pressing?'danger':''
-    el.mission.hidden=end
+    el.mission.hidden=end||z.stage==='twist'
     text(el.mission,graveMission(s,me,map))
-    html(el.team,'<em>'+roleName[p.role]+'</em>'+safeText(p.name))
-    el.team.style.color=p.role==='zombie'?crypt.blue:crypt.red
+    html(el.team,'<em>'+(roleName[p.role]||p.role)+'</em>'+safeText(p.name))
+    el.team.style.color=p.role==='zombie'||p.role==='cursed'?crypt.blue:crypt.red
     const max=maxHp[p.kind]??maxHp[p.role]??100
     text(el.hp,p.hp)
     el.life.classList.toggle('critical',p.hp/max<.31)
@@ -592,15 +637,18 @@ export function hud(room,profile={}){
     if(!infection.hidden)text(countdown,Math.max(0,me.turn).toFixed(1))
     const status=el.spectate
     const down=me.role==='zombie'&&!me.hp
-    status.hidden=end||!(down||me.role==='escaped')
-    text(status,down?'你被擊倒了……即將重新爬起':'已登上直升機，等待其他人登機')
-    const kind=down?'down':'escaped'
+    const dead=me.role==='dead'
+    status.hidden=end||z.stage==='twist'||!(down||dead||me.role==='escaped')
+    text(status,down?'你被擊倒了……即將重新爬起':dead?'你已陣亡，等待下回合':'已登上直升機，等待起飛')
+    const kind=down||dead?'down':'escaped'
     if(status.dataset.kind!==kind)status.dataset.kind=kind
     if(stage!==z.stage){
       if(stage&&z.stage==='arrival')omen('三位大師駕到','holy')
       if(stage&&z.stage==='rising')omen('屍王甦醒了','blood')
       if(stage&&z.stage==='fight')omen('大師們屍變了','blood')
-      if(stage&&z.stage==='escape')omen('封印破了　快逃','holy')
+      if(stage&&z.stage==='b2open')omen('殭屍王爆裂　棺後出現密道','blood')
+      if(stage&&z.stage==='b2')omen('石門已關閉……他們在詭笑','blood')
+      if(stage&&z.stage==='escape')omen(stage==='b2'?'石門已開啟　快逃往直升機':'封印破了　快逃','rescue')
       if(stage&&z.stage==='board')omen('直升機已降落','rescue')
       stage=z.stage
     }
@@ -610,12 +658,21 @@ export function hud(room,profile={}){
     }
     el.outcome.hidden=!end&&s.phase!=='warmup'
     if(end){
-      const title=me.role==='escaped'?'逃出生天':me.role==='zombie'?(s.winner==='blue'?'屍潮吞噬了一切':'有人逃走了'):'未能逃脫'
-      const won=me.role==='escaped'||me.role==='zombie'&&s.winner==='blue'
-      setBanner('回合結束',title,'',s.reason+'　／　'+left+' 秒後開始新回合',won?'win':'lose')
-    }else setBanner('屍王古墓','準備進入古墓',left,'敲響古樹上的鈴鐺，奪取夜明珠，活著登上直升機','ready')
+      const twistEnd=z.kingExploded&&s.winner==='red'
+      const title=twistEnd?'THE END':me.role==='escaped'?'逃出生天':me.role==='zombie'?(s.winner==='blue'?'屍潮吞噬了一切':'有人逃走了'):'未能逃脫'
+      const won=twistEnd||me.role==='escaped'||me.role==='zombie'&&s.winner==='blue'
+      setBanner(twistEnd?'屍王古墓':'回合結束',title,'',s.reason+'　／　'+left+' 秒後開始新回合',won?'win':'lose')
+    }else setBanner('屍王古墓','準備進入古墓',left,'敲響古樹上的鈴鐺，封印後殺光三位大師，深入地下二層奪取真品','ready')
   }
-  function draw(now,s,me,p,camera,aim,moving,showScores,latency){
+  function draw(now,s,me,p,camera,aim,moving,showScores,latency,cine){
+    const inCine=!!cine?.active
+    root.classList.toggle('cinematic',inCine)
+    cineEl.root.hidden=!inCine
+    if(inCine){
+      cineEl.curtain.style.opacity=cine.black
+      text(cineEl.cap,cine.caption||'')
+      cineEl.theend.style.opacity=cine.theEnd?cine.endAlpha:0
+    }
     const objectiveList=zombie?graveTasks(s,me,map):tasks(s,map)
     const w=innerWidth,h=innerHeight
     ctx.setTransform(1,0,0,1,0,0)
@@ -706,17 +763,19 @@ export function hud(room,profile={}){
       frames++
       if(now-fpsAt>=500){text(el.fps,Math.round(frames*1000/(now-fpsAt))+' FPS');frames=0;fpsAt=now}
     }
-    drawRadar(s,p,camera.rotation.y,objectiveList)
-    allies(s,p,camera,aim,w,h)
-    objectives(s,p,camera,objectiveList,aim,w,h,now)
-    reticle(now,p,aim,moving,w,h)
-    if(me.hp)damageArcs(now,p,camera.rotation.y,w,h)
+    if(!inCine){
+      drawRadar(s,p,camera.rotation.y,objectiveList)
+      allies(s,p,camera,aim,w,h)
+      objectives(s,p,camera,objectiveList,aim,w,h,now)
+      reticle(now,p,aim,moving,w,h)
+      if(me.hp)damageArcs(now,p,camera.rotation.y,w,h)
+    }
   }
   function dispose(){
     ctx.setTransform(1,0,0,1,0,0)
     ctx.clearRect(0,0,canvas.width,canvas.height)
-    root.classList.remove('crypt','undead','low')
-    el.infection.hidden=el.omen.hidden=el.fps.hidden=true
+    root.classList.remove('crypt','undead','low','cinematic')
+    el.infection.hidden=el.omen.hidden=el.fps.hidden=cineEl.root.hidden=true
     threats.clear()
   }
   return {draw,resize,shot,dispose}

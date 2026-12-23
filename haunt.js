@@ -130,7 +130,7 @@ function runnerFigure() {
 }
 
 export function haunt({ scene, camera, world, map, hud }) {
-  const B = map.bottom
+  const B = map.b1 ?? map.bottom
   const { w: W, x0: X0, z0: Z0, floor } = map.cells
   const levelAt = (x, z) => {
     const k = Math.floor(z - Z0) * W + Math.floor(x - X0)

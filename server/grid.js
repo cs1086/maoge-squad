@@ -12,9 +12,15 @@ const DIRS = [[1, 0, 2], [-1, 0, 2], [0, 1, 2], [0, -1, 2], [1, 1, 3], [1, -1, 3
 export function navGrid(map) {
   let grid = grids.get(map)
   if (grid) return grid
-  const cols = Math.round(map.width / CELL), rows = Math.round(map.depth / CELL)
-  const x0 = -map.width / 2, z0 = -map.depth / 2, bottom = map.bottom ?? 0
-  const tile = 4, tc = Math.ceil(map.width / tile), tr = Math.ceil(map.depth / tile)
+  const cols = Math.round((map.cells ? map.cells.w : map.width) / CELL)
+  const rows = Math.round((map.cells ? map.cells.d : map.depth) / CELL)
+  const x0 = map.cells ? map.cells.x0 : -map.width / 2
+  const z0 = map.cells ? map.cells.z0 : -map.depth / 2
+  const bottom = map.bottom ?? 0
+  const maxFloor = map.cells ? 2.5 : bottom + 8.5
+  const spanW = map.cells ? map.cells.w : map.width
+  const spanD = map.cells ? map.cells.d : map.depth
+  const tile = 4, tc = Math.ceil(spanW / tile), tr = Math.ceil(spanD / tile)
   const buckets = Array.from({ length: tc * tr }, () => [])
   for (const b of map.boxes) {
     const ax = Math.max(0, Math.floor((b.x - b.w / 2 - RADIUS - x0) / tile))
@@ -30,7 +36,7 @@ export function navGrid(map) {
       Math.abs(x - b.x) < b.w / 2 + RADIUS && Math.abs(z - b.z) < b.d / 2 + RADIUS)
     const levels = [bottom, ...near.map(b => (b.y ?? 0) + b.h)].sort((a, b) => a - b)
     for (const f of levels) {
-      if (f > bottom + 8.5) break
+      if (f > maxFloor) break
       if (near.some(b => (b.y ?? 0) < f + BODY && (b.y ?? 0) + b.h > f + STEP_UP)) continue
       floor[j * cols + i] = f
       break

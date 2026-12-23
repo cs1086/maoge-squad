@@ -29,6 +29,11 @@ const palettes = {
     glove: 0x5b4733, boot: 0x4c3b29, mask: 0x8c3c29, skin: 0xc49272, lens: 0x2b3a41,
     team: 0xa8865a, dark: 0x5d4b2f, light: 0xfff0c0,
   },
+  cursed: {
+    shirt: 0xa38554, pants: 0x675539, carrier: 0x634b30, webbing: 0x54442a, helmet: 0xc7b48b, pad: 0x54442a,
+    glove: 0x52402d, boot: 0x453625, mask: 0x6e261a, skin: 0x8d9174, lens: 0x2b3a41,
+    team: 0x9c7b50, dark: 0x54442a, light: 0x9dffb0,
+  },
 }
 
 // Joint layout in metres. The head centre sits near the 1.6 m camera height.
@@ -140,6 +145,7 @@ function skeleton(root) {
   bone('chest', j.spine, 0, 0.17, 0.005)
   bone('neck', j.chest, 0, 0.22, 0.012)
   bone('head', j.neck, 0, 0.085, -0.012)
+  bone('jaw', j.head, 0, 0.032, -0.024)
   for (const s of sides) {
     bone('clav' + s, j.chest, s * 0.025, 0.19, -0.005)
     bone('arm' + s, j['clav' + s], s * 0.155, -0.012, 0)
@@ -221,7 +227,93 @@ function raiderHead(piece, j, P) {
   piece(j.head, b => b.rod(P.light, [0, 152, -164], [0, 152, -168], 26, 26, 14), 1)
 }
 
-function torso(piece, j, P, raider) {
+// Ugly, deformed, grinning face full of jagged rotten teeth for cursed NPCs
+// in Basement Floor 2 and the possessed player in the ending reveal.
+function cursedHead(piece, j, P) {
+  const skin = 0x999b8c, pale = 0xadb0a0, hollow = 0x5c5e52, bruise = 0x4b4244, wart = 0x5c463e
+  const lip = 0x4e2928, gum = 0x380c0f, mouth = 0x0d0203, blood = 0x3b0807, drool = 0x707a44
+  const tooth = [0xd8cca0, 0xb89d58, 0x785628, 0x2a1d12, 0xcab678]
+  piece(j.head, b => {
+    // Pale corpse-ash asymmetric cranium with gaunt sunken temples & hollows.
+    b.oval(skin, 0, 82, -6, 166, 212, 192)
+    b.oval(0x2d241c, 0, 110, 22, 174, 148, 174)
+    b.box(0x261d17, 0, 114, -88, 128, 14, 24, 6)
+    b.box(pale, 0, 110, -85, 132, 22, 32, 10)
+    // Asymmetric bloated/gaunt cheekbones and subtle bruised skin blemishes.
+    b.oval(pale, -46, 62, -74, 50, 44, 42)
+    b.oval(pale, 48, 68, -74, 44, 36, 40)
+    b.oval(hollow, -48, 76, -82, 34, 24, 16)
+    b.oval(hollow, 48, 52, -78, 36, 28, 16)
+    b.oval(bruise, -30, 122, -90, 22, 14, 10)
+    b.oval(wart, 50, 74, -86, 12, 12, 9)
+    b.oval(bruise, -46, 44, -84, 24, 16, 10)
+    for (const s of sides) b.oval(skin, s * 90, 78, -4, 26, 50, 34)
+    // Crooked bulbous nose with dark uneven nostrils.
+    b.oval(pale, 3, 78, -100, 30, 34, 28)
+    b.oval(0x160a09, -8, 67, -106, 11, 8, 8)
+    b.oval(0x160a09, 12, 68, -105, 13, 9, 8)
+    // Deep bruised dark eye sockets + wide unblinking bloodshot staring eyes.
+    for (const s of sides) {
+      b.oval(0x1e1418, s * 34, 94, -89, 46, 34, 18)
+      b.oval(0xebe5cf, s * 34, 94 + (s > 0 ? 2 : 0), -95, 30, s > 0 ? 22 : 20, 14)
+      b.oval(0x881c16, s * 44, 94 + (s > 0 ? 2 : 0), -98, 8, 6, 4)
+      b.oval(0x080606, s * 34 - (s < 0 ? 1 : 0), 94 + (s > 0 ? 2 : 0), -102, s > 0 ? 6.5 : 8.5, s > 0 ? 6.5 : 8.5, 5)
+      b.box(0x261d17, s * 34, 111, -95, 38, 7, 12, 3, 0, 0, -s * 0.2)
+    }
+    // Recessed pitch-dark mouth cavity, thin corpse-bruised stretched upper lip,
+    // dark rotting upper gums, and 11 prominent crooked rotten upper teeth.
+    b.oval(mouth, 0, 42, -74, 104, 54, 48)
+    b.box(lip, 0, 56, -94, 88, 9, 16, 4)
+    b.box(gum, 0, 51, -93, 90, 10, 16, 4)
+    for (const s of sides) {
+      b.box(lip, s * 46, 59, -86, 28, 7, 12, 3, 0, s * 0.42, s * 0.34)
+      b.box(blood, s * 52, 57, -84, 18, 5, 10, 2, 0, s * 0.45, s * 0.38)
+    }
+    for (let i = 0; i < 11; i++) {
+      if (i === 7) continue
+      const u = (i - 5) / 5
+      const x = u * 44, y = 48 + u * u * 10, z = -100 + u * u * 18
+      const h = 15 + ((i * 11) % 4) * 3.4
+      const tilt = ((i % 3) - 1) * 0.16 + u * 0.2
+      b.box(tooth[(i * 7 + 1) % tooth.length], x, y - h / 2, z, 8.2, h, 8, 1.6, (i % 2 ? 0.12 : -0.06), u * 0.35, tilt)
+    }
+    // Explorer caving helmet, knocked slightly askew.
+    b.add(dome(124, 112, 130, 0.5), P.helmet, 4, 120, 4, 0.14, 0, -0.08)
+    b.add(band(126, 152, 12, 1.05, -6), P.helmet, 4, 120, 4, 0.14, 0, -0.08)
+    b.add(band(125, 125, 18, 1.05, 12), P.dark, 4, 120, 4, 0.14, 0, -0.08)
+    b.box(P.dark, 6, 154, -120, 44, 44, 26, 6, 0, 0, -0.08)
+    b.rod(ink, [6, 156, -126], [8, 156, -158], 31, 29)
+    b.rod(steel, [8, 156, -156], [8, 156, -163], 33, 33)
+    b.rod(ink, [6, 186, -116], [4, 214, 92], 6, 6, 5)
+  })
+  // Hinged jaw: corpse-pale chin, thin bruised lower lip, dark gums & jagged lower teeth.
+  piece(j.jaw, b => {
+    b.oval(skin, 0, -28, -44, 132, 62, 112)
+    b.oval(pale, 0, -44, -74, 76, 36, 46)
+    b.oval(mouth, 0, -2, -52, 92, 32, 48)
+    b.oval(0x4c1a1d, 0, -8, -64, 48, 16, 40)
+    b.box(lip, 0, -16, -77, 82, 8, 14, 4)
+    b.box(gum, 0, -10, -75, 82, 10, 16, 4)
+    for (let i = 0; i < 10; i++) {
+      if (i === 2) continue
+      const u = (i - 4.5) / 4.5
+      const x = u * 39, y = -8 + u * u * 9, z = -80 + u * u * 16
+      const h = 14 + ((i * 13) % 4) * 3.0
+      const tilt = ((i % 3) - 1) * 0.18 - u * 0.16
+      b.box(tooth[(i * 5 + 2) % tooth.length], x, y + h / 2, z, 7.8, h, 7.5, 1.5, -0.08, u * 0.3, tilt)
+    }
+    // Subtle dried blood & drool trickling down the chin.
+    b.rod(blood, [16, -18, -84], [19, -52, -78], 5.5, 2.5, 5)
+    b.rod(drool, [-11, -16, -84], [-13, -62, -79], 4.5, 2, 5)
+  })
+  // Cold pinpoint eye catchlights & dim eerie helmet lamp.
+  piece(j.head, b => {
+    b.rod(P.light, [8, 156, -162], [8, 156, -166], 24, 24, 14)
+    for (const s of sides) b.oval(0xffffff, s * 34 - 2, 96 + (s > 0 ? 2 : 0), -105, 3.2, 3.2, 2)
+  }, 1)
+}
+
+function torso(piece, j, P, raider, cursed) {
   piece(j.hips, b => {
     b.box(P.pants, 0, -40, 8, 324, 200, 232, 74)
     b.box(P.pants, 0, -104, 2, 190, 90, 170, 40)
@@ -265,7 +357,8 @@ function torso(piece, j, P, raider) {
     }
   })
   piece(j.neck, b => b.rod(raider ? P.skin : P.mask, [0, -20, 0], [0, 100, -8], 58, 54))
-  if (raider) raiderHead(piece, j, P)
+  if (cursed) cursedHead(piece, j, P)
+  else if (raider) raiderHead(piece, j, P)
   else soldierHead(piece, j, P)
 }
 
@@ -404,7 +497,7 @@ function contactShadow(root) {
 // Each team shares one template: geometry, materials and the bind pose. A
 // player clones the joints and gets its own bone texture.
 function template(team) {
-  const P = palettes[team], raider = team === 'raider'
+  const P = palettes[team], cursed = team === 'cursed', raider = team === 'raider' || cursed
   const root = new T.Group()
   const { bones, j } = skeleton(root)
   const skin = rigidSkin(root, bones)
@@ -413,11 +506,12 @@ function template(team) {
     draw(b)
     skin.add(bone, b.geometry(), layer)
   }
-  torso(piece, j, P, raider)
+  torso(piece, j, P, raider, cursed)
   limbs(piece, j, P, raider)
-  const body = skin.build([characterMaterial(), glowMaterial(raider ? 2.6 : 2.2)])
+  const body = skin.build([characterMaterial(), glowMaterial(cursed ? 1.8 : raider ? 2.6 : 2.2)])
   // The world shadow map is static. Moving soldiers use a contact shadow.
   body.receiveShadow = true
+  if (cursed) body.castShadow = true
   const rigid = characterMaterial()
   const aim = new T.Group()
   aim.name = 'aim'
@@ -452,8 +546,9 @@ export function createSoldier(team) {
   const root = cloneRig(assets.root)
   const get = name => root.getObjectByName(name)
   const j = {}
-  for (const name of ['hips', 'spine', 'chest', 'neck', 'head']) j[name] = get(name)
+  for (const name of ['hips', 'spine', 'chest', 'neck', 'head', 'jaw']) j[name] = get(name)
   for (const s of sides) for (const name of ['clav', 'arm', 'fore', 'hand', 'thigh', 'shin', 'foot']) j[name + s] = get(name + s)
+  const isCursed = team === 'cursed'
   const aim = get('aim'), flash = get('muzzle'), shadow = get('contact')
   const items = {}
   for (const type of GUNS) items[type] = get('gun-' + type)
@@ -481,7 +576,7 @@ export function createSoldier(team) {
   const recoil = t => (t < 0.035 ? easeOut(t / 0.035) : Math.exp(-(t - 0.035) * 15))
   const recoilNow = () => Math.max(recoilFrom * Math.exp(-recoilT * 15), recoil(recoilT))
 
-  function update(dt, { moving = 0, pitch = 0, crouch = false, weapon = 'rifle', dead = false, grounded } = {}) {
+  function update(dt, { moving = 0, pitch = 0, crouch = false, weapon = 'rifle', dead = false, grounded, possessed = false, grin = 1 } = {}) {
     clock += dt
     frames++
     // Root-local velocity from how arena moves the root. Teleports are ignored.
@@ -499,7 +594,7 @@ export function createSoldier(team) {
       tracked = true
     }
     const measured = vel.length()
-    const v = measured > 0.25 ? measured : moving * 9
+    const v = possessed ? 0 : measured > 0.25 ? measured : moving * 9
     if (measured > 0.25) {
       const k = 1 - Math.exp(-dt * 8)
       heading.x += (vel.x / measured - heading.x) * k
@@ -513,9 +608,9 @@ export function createSoldier(team) {
       actionT += dt
       if (dead || actionT >= clipFor(action).at(-1)[0]) action = null
     }
-    held = action || weapon
+    held = isCursed ? null : (action || weapon)
     if (held !== shown) show(held)
-    const gun = HOLDS[held]
+    const gun = held ? HOLDS[held] : null
     const live = !dead
 
     gait = damp(gait, live ? clamp((v - 0.15) / 1.4, 0, 1) : 0, 7, dt)
@@ -544,7 +639,7 @@ export function createSoldier(team) {
     const still = 1 - gait
 
     // Equipment clip, in the chest frame.
-    if (!gun) {
+    if (!gun && !isCursed) {
       const keys = action ? clipFor(action) : null
       if (keys) track(actionT, keys, clipPose, clipFrom)
       else {
@@ -553,7 +648,7 @@ export function createSoldier(team) {
       }
       if (action && action !== 'knife') items[action].visible = actionT < RELEASE || actionT > 0.5
     }
-    const twist = gun ? 0 : clipPose[9], bend = gun ? 0 : clipPose[10]
+    const twist = gun || isCursed ? 0 : clipPose[9], bend = gun || isCursed ? 0 : clipPose[10]
 
     // Feet: stance on the ground, swing on an arc, along the travel direction.
     const stance = lerp(0.6, 0.3, run)
@@ -621,6 +716,31 @@ export function createSoldier(team) {
     const weld = gun && held !== 'pistol' ? 1 - sprint : 0
     tp[12] = rest * 0.35; tp[13] = -twist * 0.3; tp[14] = 0
     tp[15] = rest * 0.65 + 0.06 * weld + 0.02 * kick; tp[16] = -twist * 0.5; tp[17] = -0.09 * weld
+    if (isCursed && live) {
+      // Unnatural tilted head, hypnotic trance sway, and manic grin tremor.
+      const tiltDir = seed % 2 < 1 ? 1 : -1
+      const twitch = Math.sin(clock * 23 + seed) * Math.max(0, Math.sin(clock * 3.7 + seed)) * 0.08
+      const laughShake = Math.sin(clock * 15 + seed) * 0.045
+      if (possessed) {
+        const g = clamp(grin, 0, 1)
+        tp[0] += Math.sin(clock * 0.85) * 0.022
+        tp[6] = -0.04 + Math.sin(clock * 1.1) * 0.02
+        tp[9] = -0.05 + 0.02 * breath
+        tp[12] = 0.06
+        tp[14] = 0.14 * g
+        tp[15] = 0.08 + laughShake * 0.4
+        tp[16] = Math.sin(clock * 0.9) * 0.04 + twitch * 0.6
+        tp[17] = 0.24 * g + twitch
+      } else {
+        tp[6] -= 0.12
+        tp[9] -= 0.14
+        tp[12] += 0.14
+        tp[14] = tiltDir * 0.14
+        tp[15] += 0.1 + laughShake
+        tp[16] = Math.sin(clock * 2.1 + seed) * 0.14 + twitch
+        tp[17] = tiltDir * (0.28 + 0.08 * Math.sin(clock * 1.6 + seed)) + twitch
+      }
+    }
     if (deathT >= 0) {
       for (let i = 0; i < 18; i++) torsoLive[i] = tp[i]
       track(deathT, DEATH_TORSO, tp, torsoLive)
@@ -631,6 +751,16 @@ export function createSoldier(team) {
     j.chest.quaternion.setFromEuler(euler.set(tp[9], tp[10], tp[11]))
     j.neck.quaternion.setFromEuler(euler.set(tp[12], tp[13], tp[14]))
     j.head.quaternion.setFromEuler(euler.set(tp[15], tp[16], tp[17]))
+    if (isCursed && j.jaw) {
+      // Grotesque wide grin with continuous manic giggle chatter; frozen open in death.
+      const g = clamp(grin, 0, 1)
+      const chatter = live
+        ? (possessed
+          ? lerp(0.14, 0.36, g) + Math.abs(Math.sin(clock * 12)) * 0.05 * g
+          : 0.22 + Math.abs(Math.sin(clock * 11 + seed)) * 0.15 * (0.5 + 0.5 * Math.sin(clock * 2.7 + seed)))
+        : 0.28
+      j.jaw.rotation.x = -chatter
+    }
     j.hips.updateMatrix()
     j.spine.updateMatrix()
     j.chest.updateMatrix()
@@ -665,10 +795,20 @@ export function createSoldier(team) {
     }
     flash.visible = !!gun && live && recoilT < 0.05
 
-    // Arms: wrists from the grips (or the clip), then clavicles and IK.
+    // Arms: wrists from the grips (or creepy cursed reach / trance hang), then clavicles and IK.
     for (const s of sides) {
       const o = s > 0 ? 0 : 3
-      if (gun) {
+      if (isCursed) {
+        if (possessed) {
+          vWrist.set(s * 0.25, -0.34 + 0.015 * breath, -0.05 + 0.01 * Math.sin(clock * 1.3 + s)).applyMatrix4(mChest)
+          qWant.copy(qChest).multiply(handFrame(qTmp, -s * 0.1, -0.96, -0.25, -s, 0, 0.2, s))
+        } else {
+          const swing = Math.sin(phase * PI * 2 + (s > 0 ? 0 : PI)) * 0.09 * gait
+          const strike = recoilT < 0.35 ? Math.sin(recoilT / 0.35 * PI) * 0.28 : 0
+          vWrist.set(s * 0.22, -0.04 + 0.04 * Math.sin(clock * 4 + s + seed) + strike * 0.14, -0.34 - swing - strike).applyMatrix4(mChest)
+          qWant.copy(qChest).multiply(handFrame(qTmp, -s * 0.2, -0.35, -0.9, -s * 0.7, -0.6, 0.2, s))
+        }
+      } else if (gun) {
         vWrist.fromArray(s > 0 ? gun.right : gun.left).applyMatrix4(mAim)
         qWant.copy(qAim).multiply(gun.q[s])
       } else if (s > 0) {
@@ -732,6 +872,10 @@ export function createSoldier(team) {
   update(0, {})
 
   function fire(type = held) {
+    if (isCursed) {
+      recoilT = 0
+      return
+    }
     if (isEquipment(type)) {
       clipFrom.splice(0, 14, ...clipPose)
       action = type

@@ -33,7 +33,7 @@ export function furnish({ group, map, b, random, mats, mobile }) {
   glowInk.userData.casts = false
   const cloth = lambert({ side: T.DoubleSide })
   cloth.userData.casts = false
-  const B = map.bottom
+  const B = map.b1 ?? map.bottom, B2 = map.bottom
   const cells = name => atlas.cells.get(name)
   const sub = (name, x0, w) => {
     const [u, vv, uw, vh] = cells(name)
@@ -762,15 +762,129 @@ export function furnish({ group, map, b, random, mats, mobile }) {
   const webTex = new T.CanvasTexture(webCanvas)
   const webMat = new T.MeshLambertMaterial({ map: webTex, color: 0xd8d8cc, transparent: true, opacity: 0.55, side: T.DoubleSide, depthWrite: false })
   for (const room of map.zombie.rooms) {
+    const ry = room.y ?? B
     for (const [cx, cz, yaw] of [[room.x0, room.z0, PI / 4], [room.x1, room.z0, -PI / 4], [room.x0, room.z1, 3 * PI / 4], [room.x1, room.z1, -3 * PI / 4]]) {
       if (random() < 0.4) continue
       const web = new T.Mesh(webGeo, webMat)
       const s = 0.9 + random() * 0.8
       web.scale.set(s * 1.4, s, 1)
-      web.position.set(cx + Math.sin(yaw) * 0.4, B + room.height - s * 0.45, cz + Math.cos(yaw) * 0.4)
+      web.position.set(cx + Math.sin(yaw) * 0.4, ry + room.height - s * 0.45, cz + Math.cos(yaw) * 0.4)
       web.rotation.y = yaw
       group.add(web)
     }
+  }
+  // ---------- Basement Floor 2 (地下二層) ----------
+  setLevel(B2)
+  // Dark basalt altar dais and ornate lotus pedestal for the true pearl.
+  const dais2 = map.boxes.find(c => c.kind === 'dais2')
+  if (dais2) {
+    box(stone, 0x454340, dais2.x, B2 + dais2.h / 2, dais2.z, dais2.w, dais2.h, dais2.d)
+    box(stone, 0x363432, dais2.x, B2 + dais2.h - 0.03, dais2.z, dais2.w + 0.14, 0.06, dais2.d + 0.14)
+    box(plain, 0x6b1e16, dais2.x, B2 + dais2.h + 0.005, dais2.z, dais2.w - 0.5, 0.015, dais2.d - 0.5)
+  }
+  for (const a of map.boxes.filter(c => c.kind === 'altar2')) {
+    const base = a.y ?? B2 + 0.4
+    box(stone, 0x3e4642, a.x, base + 0.12, a.z, 1.15, 0.24, 1.15)
+    put(drum, stone, 0x495650, a.x, base + 0.64, a.z, 0.36, 0.82, 0.36)
+    put(ring, bronze, 0x9b7a32, a.x, base + 0.45, a.z, 0.37, 0.37, 0.37, turn(PI / 2, 0, 0))
+    put(ring, bronze, 0x9b7a32, a.x, base + 0.85, a.z, 0.37, 0.37, 0.37, turn(PI / 2, 0, 0))
+    put(half, stone, 0x566860, a.x, base + 1.08, a.z, 0.48, 0.16, 0.48, bowl)
+    for (let k = 0; k < 10; k++) {
+      const ang = k * PI / 5
+      put(ball, bronze, 0x8f7436, a.x + Math.cos(ang) * 0.42, base + 1.12, a.z + Math.sin(ang) * 0.42, 0.13, 0.07, 0.22, turn(0, -ang, 0))
+    }
+  }
+  for (const p of map.boxes.filter(c => c.kind === 'pillar2')) {
+    const top = B2 + p.h
+    box(stone, 0x45423d, p.x, B2 + 0.28, p.z, p.w + 0.1, 0.56, p.d + 0.1)
+    pipe(lacquer, 0x161414, v(p.x, B2 + 0.56, p.z), v(p.x, top - 0.56, p.z), 0.5, 16)
+    for (const y of [B2 + 1.4, B2 + 3.2, top - 1.3]) pipe(bronze, 0x7c5e24, v(p.x, y, p.z), v(p.x, y + 0.12, p.z), 0.52, 16)
+    box(wood, 0x351c14, p.x, top - 0.4, p.z, p.w + 0.24, 0.3, p.d + 0.24)
+    box(wood, 0x26140e, p.x, top - 0.12, p.z, p.w + 0.65, 0.28, p.d + 0.65)
+  }
+  // Ceiling beams across B2.
+  for (let z = -94; z <= -79; z += 3.8) box(wood, 0x221410, 0, B2 + 5.45, z, 26, 0.38, 0.42)
+  for (const x of [-8.5, 8.5]) box(wood, 0x1e120e, x, B2 + 5.15, -86.5, 0.36, 0.3, 17)
+  // Flanking tall bronze braziers beside the true pearl altar.
+  for (const l of map.boxes.filter(c => c.kind === 'lampstand2')) {
+    put(drum, bronze, 0x45351a, l.x, B2 + 0.1, l.z, 0.38, 0.2, 0.38)
+    pipe(bronze, 0x574320, v(l.x, B2, l.z), v(l.x, B2 + 2.02, l.z), 0.08, 10)
+    for (const y of [B2 + 0.7, B2 + 1.45]) put(ring, bronze, 0x6e5628, l.x, y, l.z, 0.13, 0.13, 0.13, turn(PI / 2, 0, 0))
+    put(half, bronze, 0x6e5628, l.x, B2 + 2.2, l.z, 0.34, 0.18, 0.34, bowl)
+  }
+  // Stone sentinels lining the east and west walls of B2, watching the center.
+  for (const s of map.boxes.filter(c => c.kind === 'statue2')) {
+    frame(s.x, B2, s.z, s.x < 0 ? PI / 2 : -PI / 2, () => {
+      box(stone, 0x4b4843, 0, 0.2, 0, 1, 0.4, 1)
+      put(drum, stone, 0x6e6a62, 0, 1.0, 0, 0.36, 1.2, 0.3)
+      box(stone, 0x6e6a62, 0, 1.75, 0, 0.62, 0.4, 0.4)
+      put(ball, stone, 0x6e6a62, 0, 2.08, 0, 0.17, 0.21, 0.18)
+      box(stone, 0x56524b, 0, 2.3, 0, 0.32, 0.1, 0.3)
+      box(stone, 0x625e57, 0, 1.45, 0.3, 0.12, 0.62, 0.06)
+    })
+  }
+  // Funeral mural behind the true pearl altar and bones in the dark corners.
+  frame(0, B2 + 3.0, -94.96, 0, () => put(quad, ink, 0x9c8e78, 0, 0, 0, 10, 2.4, 1, null, cells('mural')))
+  for (const [cx, cz] of [[-11.8, -79.2], [11.8, -79.2], [-11.8, -94.0], [11.8, -94.0]]) {
+    for (let k = 0; k < 5; k++) {
+      if (k % 2 === 0) skull(cx + (random() - 0.5) * 1.4, B2, cz + (random() - 0.5) * 1.2)
+      else bone(cx + (random() - 0.5) * 1.4, B2, cz + (random() - 0.5) * 1.2, 0.35 + random() * 0.2)
+    }
+  }
+  // Secret wall slab behind the sarcophagus (z = -61.1), hiding the stairs
+  // down to B2 until all three masters die and the zombie king explodes.
+  const b2EntryWall = new T.Group()
+  {
+    const slabMat = new T.MeshLambertMaterial({ map: mats.brick.map, normalMap: mats.brick.normalMap, color: 0x8f887d })
+    const trimMat = new T.MeshLambertMaterial({ color: 0x3b3630 })
+    const sealMat = new T.MeshLambertMaterial({ map: atlas.map, color: 0x9c281c, alphaTest: 0.3, side: T.DoubleSide })
+    const slab = new T.Mesh(new T.BoxGeometry(4.2, 4.0, 0.36), slabMat)
+    slab.position.set(0, 2.0, 0)
+    b2EntryWall.add(slab)
+    for (const y of [0.2, 3.85]) {
+      const bar = new T.Mesh(new T.BoxGeometry(4.3, 0.22, 0.44), trimMat)
+      bar.position.set(0, y, 0)
+      b2EntryWall.add(bar)
+    }
+    const sigil = new T.Mesh(new T.PlaneGeometry(0.42, 1.15), sealMat)
+    const [u, vv, uw, vh] = sub('talisman0', 0.3, 0.4)
+    const uvs = sigil.geometry.attributes.uv
+    for (let i = 0; i < uvs.count; i++) uvs.setXY(i, u + uvs.getX(i) * uw, vv + uvs.getY(i) * vh)
+    sigil.position.set(0, 2.2, 0.2)
+    b2EntryWall.add(sigil)
+    b2EntryWall.position.set(0, B, -61.15)
+    group.add(b2EntryWall)
+    movers.push(b2EntryWall)
+  }
+  // Heavy iron-bound stone gate at the B2 threshold (z = -78), slamming shut
+  // once the player enters B2 and grinding upward once all cursed NPCs fall.
+  const b2Gate = new T.Group()
+  {
+    const gateMat = new T.MeshLambertMaterial({ map: grit.map, color: 0x3e3a36 })
+    const ironMat = new T.MeshPhongMaterial({ color: 0x201d1b, shininess: 35, specular: 0x4c4438 })
+    const studMat = new T.MeshPhongMaterial({ color: 0x7d5f26, shininess: 48, specular: 0xc9a04a })
+    const slab = new T.Mesh(new T.BoxGeometry(4.2, 3.95, 0.42), gateMat)
+    slab.position.set(0, 1.975, 0)
+    b2Gate.add(slab)
+    for (const y of [0.35, 1.35, 2.45, 3.55]) {
+      const bar = new T.Mesh(new T.BoxGeometry(4.26, 0.18, 0.48), ironMat)
+      bar.position.set(0, y, 0)
+      b2Gate.add(bar)
+      for (let x = -1.6; x <= 1.61; x += 0.64) {
+        const stud = new T.Mesh(pebble, studMat)
+        stud.scale.set(0.06, 0.06, 0.05)
+        stud.position.set(x, y, -0.25)
+        b2Gate.add(stud)
+      }
+    }
+    for (const x of [-1.95, 0, 1.95]) {
+      const stile = new T.Mesh(new T.BoxGeometry(0.2, 3.95, 0.48), ironMat)
+      stile.position.set(x, 1.975, 0)
+      b2Gate.add(stile)
+    }
+    b2Gate.position.set(0, B2 + 3.95, -78.0)
+    group.add(b2Gate)
+    movers.push(b2Gate)
   }
   // Blood writing over the corridor, hidden until someone comes close.
   // A faint glow keeps the warning legible beyond the flashlight.
@@ -786,5 +900,5 @@ export function furnish({ group, map, b, random, mats, mobile }) {
   group.add(writing)
   movers.push(writing)
   setLevel(0)
-  return { movers, extraLamps, lids, king, effigies, writing, atlas }
+  return { movers, extraLamps, lids, king, effigies, writing, atlas, b2EntryWall, b2Gate }
 }

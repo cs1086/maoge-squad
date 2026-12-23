@@ -1,25 +1,31 @@
-// 屍王古墓. A night graveyard above a large underground tomb. Metres, x right
-// and z south. The graveyard is at y = 0 and the tomb floor is 6 m below it.
+// 屍王古墓. A night graveyard above a two-level underground tomb. Metres, x
+// right and z south. The graveyard is at y = 0, the first tomb level is 6 m
+// below it, and the secret second basement (地下二層) lies 12 m below ground
+// behind the king's sarcophagus.
 // Rooms are carved from solid rock on a 1 m grid, then merged into the same
 // boxes the original maps use, so movement, bullets and grenades share one
 // collision model. Steps are 0.375 m, below the walkable step height.
 export const BOTTOM = -6
+export const DEEP = -12
 // Stage lengths in seconds, shared by the match and the client animations.
 // bell: the tomb is locked until someone shoots the bell on the old tree.
 // arrival: three exorcists descend. explore: until the masters seal the
 // burial chamber (seal), then until the king stirs by himself (wake).
 // rising: the king wakes and poisons the masters. fight: sealed in with
-// the dead until the seal breaks. escape: the helicopter, already circling
-// since the king woke, comes in to land. board: it waits on the pad.
+// the dead until all three masters fall. b2open: the king explodes and the
+// passage behind the coffin opens down to 地下二層. b2: the B2 gate slams
+// shut and all NPCs turn hideous and grin nonstop until killed. escape: the
+// helicopter flies in. board: it waits on the pad. twist: helicopter takeoff,
+// pilot 180° head-turn reveal, smash-cut back to B2, THE END.
 export const TIMES = {
-  warmup: 6, bell: 30, arrival: 13, seal: 60, wake: 60, rising: 6.4, fight: 40, escape: 16, board: 40, end: 10,
+  warmup: 6, bell: 30, arrival: 13, seal: 60, wake: 60, rising: 6.4, fight: 90, b2open: 90, b2: 180, escape: 16, board: 60, twist: 16.5, end: 6,
 }
 // The exorcists' rite inside the burial chamber, in seconds.
 // charge: longest run before they are placed at their posts. watch: they
 // look around before sealing. chant: the seal takes shape. take: bots leave
 // the pearl alone this long after the seal. mist: when the king breathes
 // on the masters during rising, and turn: when their change is complete.
-export const RITE = { charge: 24, watch: 7, chant: 2.5, take: 22, mist: 3.5, turn: 5.6 }
+export const RITE = { charge: 24, watch: 7, chant: 2.5, take: 28, mist: 3.5, turn: 5.6 }
 export const MASTERS = { monk: '老和尚', taoist: '茅山道士', hunter: '捉鬼大師' }
 // What the masters say. Scripted lines play at fixed times in a rite phase.
 export const LINES = {
@@ -34,6 +40,8 @@ export const LINES = {
   stop: ['monk', '施主，萬萬不可！'],
   woke: ['taoist', '不好！屍王醒了！'],
   mist: ['monk', '這……這是屍毒……'],
+  betray: ['monk', '阿彌陀佛！施主為何對貧僧痛下殺手！？'],
+  mad: ['hunter', '瘋了……你們全都中邪了嗎！？'],
 }
 export const SCRIPT = {
   arrive: [[6.2, 'greet'], [8.5, 'smell'], [10.5, 'go']],
@@ -42,7 +50,7 @@ export const SCRIPT = {
   mist: [[0.7, 'woke'], [4.2, 'mist']],
 }
 export const LINE_TIME = 3.2
-const SKY = 9, W = 72, D = 124, X0 = -W / 2, Z0 = -D / 2
+const SKY = 9, W = 72, D = 160, X0 = -W / 2, Z0 = -98, MAP_DEPTH = 196
 const ROCK = NaN
 const ease = t => t * t * (3 - 2 * t)
 const clamp01 = t => Math.max(0, Math.min(1, t))
@@ -93,20 +101,38 @@ export function arrival(kind, t) {
 }
 
 // Movement colliders that come and go: the locked tomb gates before the
-// masters arrive, and the golden seal over the burial chamber's doors.
+// masters arrive, the golden seal over the burial chamber's doors, the secret
+// wall behind the coffin before the king explodes, and the heavy B2 gate.
 const views = new WeakMap()
 export function walls(map, z) {
   const spec = map.zombie
   if (!spec || !z) return map
-  const mode = z.stage === 'bell' || z.stage === 'arrival' ? 'gates' : z.seal === 'up' ? 'seal' : null
-  if (!mode) return map
+  const gated = z.stage === 'bell' || z.stage === 'arrival'
+  const sealed = z.seal === 'up'
+  const b2Entry = !z.b2Open
+  const b2Door = z.b2Door === 'shut'
+  if (!gated && !sealed && !b2Entry && !b2Door) return map
+  const key = (gated ? 1 : 0) | (sealed ? 2 : 0) | (b2Entry ? 4 : 0) | (b2Door ? 8 : 0)
   let cache = views.get(map)
   if (!cache) views.set(map, cache = {})
-  return cache[mode] ??= { ...map, boxes: [...map.boxes, ...(mode === 'gates' ? spec.gates : spec.seal.doors)] }
+  return cache[key] ??= {
+    ...map,
+    boxes: [
+      ...map.boxes,
+      ...(gated ? spec.gates : []),
+      ...(sealed ? spec.seal.doors : []),
+      ...(b2Entry ? [spec.b2.entry] : []),
+      ...(b2Door ? [spec.b2.door] : []),
+    ],
+  }
 }
 export function inChamber(map, p) {
   const r = map.zombie.seal.room
-  return p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1 && p.y < BOTTOM + 3
+  return p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1 && p.y > BOTTOM - 1 && p.y < BOTTOM + 3
+}
+export function inB2(map, p) {
+  const r = map.zombie.b2.room
+  return p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1 && p.y < BOTTOM - 3
 }
 
 function seeded(seed) {
@@ -155,6 +181,19 @@ export function buildCrypt() {
   carve('主墓室', -15, -61, 15, -48, 6.5)
   carve('', -25, -55, -15, -51, 3.2)
   carve('', 15, -55, 25, -51, 3.2)
+  // Secret entrance behind the sarcophagus leading down to Basement Floor 2 (地下二層).
+  carve('', -2, -62, 2, -61, 3.8)
+  fill(-2, -78, 2, -62, (k, x, z) => {
+    const step = -62 - z
+    const f = Math.max(DEEP, BOTTOM - step * 0.375)
+    floor[k] = f
+    ceil[k] = f + 3.8
+  })
+  fill(-13, -95, 13, -78, k => {
+    floor[k] = DEEP
+    ceil[k] = DEEP + 5.8
+  })
+  rooms.push({ name: '地下二層', x0: -13, z0: -95, x1: 13, z1: -78, height: 5.8, y: DEEP })
 
   const boxes = []
   const add = (kind, x, z, w, d, h, y = 0) => {
@@ -178,13 +217,15 @@ export function buildCrypt() {
       emit(k, X0 + (i + i1 + 1) / 2, Z0 + (j + j1 + 1) / 2, i1 - i + 1, j1 - j + 1, j * W + i)
     }
   }
-  merge(k => Number.isNaN(floor[k]) ? 'rock' : floor[k] > BOTTOM ? String(floor[k]) : null,
+  merge(k => Number.isNaN(floor[k]) ? 'rock' : floor[k] > DEEP ? String(floor[k]) : null,
     (key, x, z, w, d, k) => {
-      if (key === 'rock') add('rock', x, z, w, d, SKY - BOTTOM, BOTTOM)
-      else add(floor[k] === 0 ? 'earth' : 'step', x, z, w, d, floor[k] - BOTTOM, BOTTOM)
+      if (key === 'rock') add('rock', x, z, w, d, SKY - DEEP, DEEP)
+      else add(floor[k] === 0 ? 'earth' : floor[k] === BOTTOM ? 'slab' : 'step', x, z, w, d, floor[k] - DEEP, DEEP)
     })
   merge(k => Number.isFinite(ceil[k]) ? String(ceil[k]) : null,
     (key, x, z, w, d, k) => add('ceiling', x, z, w, d, SKY - ceil[k], ceil[k]))
+  // Keep players inside the south graveyard boundary (z <= 62) despite north-extended depth.
+  add('bound', 0, 80, W, 36, SKY - DEEP, DEEP)
   const terrain = boxes.length
 
   // Tomb furniture. Pillars reach the ceiling; coffins and the dais are cover.
@@ -224,6 +265,14 @@ export function buildCrypt() {
   add('rubble', 26, -31, 1.4, 1.8, 1, B)
   add('urn', 28.3, -44, 0.7, 0.7, 0.95, B)
   add('urn', -25.7, -50, 0.7, 0.7, 0.95, B)
+  // Basement Floor 2 (地下二層) sanctum furniture: altar dais for the real pearl,
+  // four heavy pillars, flanking braziers and silent stone sentinels.
+  add('dais2', 0, -90, 6.4, 5.2, 0.4, DEEP)
+  add('altar2', 0, -90.6, 1.1, 1.1, 1.15, DEEP + 0.4)
+  add('lampstand2', -4.2, -88.2, 0.7, 0.7, 2.0, DEEP)
+  add('lampstand2', 4.2, -88.2, 0.7, 0.7, 2.0, DEEP)
+  for (const x of [-8.5, 8.5]) for (const z of [-82.5, -90.5]) add('pillar2', x, z, 1.2, 1.2, 5.8, DEEP)
+  for (const x of [-12.2, 12.2]) for (const z of [-82, -86.5, -91]) add('statue2', x, z, 1, 1, 2.3, DEEP)
 
   // Graveyard. Keep the tomb passage, sinkhole, camp, helipad and paths clear.
   const random = seeded(8848)
@@ -270,11 +319,25 @@ export function buildCrypt() {
   }
 
   return {
-    width: W, depth: D, bottom: BOTTOM, spawns, boxes, terrain, sites: [], sample: null, exit: null,
+    width: W, depth: MAP_DEPTH, bottom: DEEP, b1: BOTTOM, spawns, boxes, terrain, sites: [], sample: null, exit: null,
     zombie: {
       treasure: { x: 0, z: -51.5, y: B + 1.1, r: 1.9, label: '夜明珠' },
       king: { x: 0, z: -57.5, y: B + 1.65, yaw: 0, leap: { x: 0, z: -53.1 } },
       heli: { x: 24, z: 48, r: 4.6, label: '直升機' },
+      // Basement Floor 2 (地下二層): secret stone wall behind the coffin, heavy
+      // chamber door that slams shut once entered, and the true luminous pearl.
+      b2: {
+        room: { x0: -13, x1: 13, z0: -95, z1: -78 },
+        entry: { kind: 'b2entry', x: 0, z: -61.15, w: 4.4, d: 0.4, h: 4.0, y: B },
+        door: { kind: 'b2door', x: 0, z: -78.0, w: 4.4, d: 0.5, h: 3.9, y: DEEP, inward: { x: 0, z: -1 } },
+        treasure: { x: 0, z: -90.6, y: DEEP + 1.55, r: 2.1, label: '夜明珠真品' },
+        reveal: { x: 0, y: DEEP + 0.4, z: -88.5 },
+        spots: [
+          [-5.5, -81.5], [5.5, -81.5], [-10.2, -84.2], [10.2, -84.2],
+          [-6.0, -85.8], [6.0, -85.8], [-10.4, -88.5], [10.4, -88.5],
+          [-5.8, -92.5], [5.8, -92.5], [-10.2, -93.4], [10.2, -93.4],
+        ].map(([x, z]) => ({ x, z, y: DEEP })),
+      },
       // Survivor bots tour different wings before gathering in the burial chamber.
       routes: [
         [{ x: 0, z: 18 }, { x: 0, z: -2 }, { x: 0, z: -16 }, { x: -12.2, z: -13 }, { x: 0, z: -30 }, { x: -7, z: -50 }],
@@ -332,6 +395,21 @@ export function buildCrypt() {
       { x: -4.1, z: 27, y: 4.2, kind: 'lantern' }, { x: 4.1, z: 27, y: 4.2, kind: 'lantern' },
       { x: -31, z: 31.6, y: 0.9, kind: 'candle' },
       { x: -19.5, z: 57.6, y: 2.6, kind: 'worklight' },
+      // Basement Floor 2 stair sconces and sanctum lamps.
+      { x: -1.75, z: -65, y: B - 3 * 0.375 + 1.9, kind: 'wall', b2: true },
+      { x: 1.75, z: -69, y: B - 7 * 0.375 + 1.9, kind: 'wall', b2: true },
+      { x: -1.75, z: -73, y: B - 11 * 0.375 + 1.9, kind: 'wall', b2: true },
+      { x: 1.75, z: -77, y: B - 15 * 0.375 + 1.9, kind: 'wall', b2: true },
+      { x: -4.2, z: -88.2, y: DEEP + 2.3, kind: 'big', b2: true },
+      { x: 4.2, z: -88.2, y: DEEP + 2.3, kind: 'big', b2: true },
+      { x: -12.6, z: -80, y: DEEP + 2.4, kind: 'wall', b2: true },
+      { x: 12.6, z: -80, y: DEEP + 2.4, kind: 'wall', b2: true },
+      { x: -12.6, z: -93, y: DEEP + 2.4, kind: 'wall', b2: true },
+      { x: 12.6, z: -93, y: DEEP + 2.4, kind: 'wall', b2: true },
+      { x: -8.5, z: -81.8, y: DEEP + 2.6, kind: 'pillar', b2: true },
+      { x: 8.5, z: -81.8, y: DEEP + 2.6, kind: 'pillar', b2: true },
+      { x: -8.5, z: -89.8, y: DEEP + 2.6, kind: 'pillar', b2: true },
+      { x: 8.5, z: -89.8, y: DEEP + 2.6, kind: 'pillar', b2: true },
     ],
     scares: [
       { id: 'crows', x: -10, z: 36, r: 7 },

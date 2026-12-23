@@ -528,6 +528,76 @@ export const sounds = {
     filtered(v, 'bandpass', 1800, 3, v.t + 0.16, 0.07, 0.9)
     tone(v, 'square', 180, v.t + 0.16, 0.05, 0.15, 120, 0.001)
   },
+  // The zombie king violently detonates: subterranean sub-boom, wet burst,
+  // dying screech and collapsing rock.
+  kingExplode(level = 1) {
+    const v = voice(level, 0, 0.9)
+    if (!v) return
+    tone(v, 'sine', 96, v.t, 1.8, 1.1, 22, 0.004)
+    tone(v, 'sawtooth', 72, v.t, 1.2, 0.45, 28, 0.004)
+    filtered(v, 'lowpass', 380, 0.9, v.t, 2.2, 1.1, 70, 0.01)
+    filtered(v, 'bandpass', 1100, 1.2, v.t, 0.55, 0.85, 260, 0.004)
+    for (const f of [320, 465, 690]) tone(v, 'sawtooth', f, v.t + 0.02, 1.1, 0.12, f * 0.42, 0.01)
+    for (let k = 0; k < 12; k++) filtered(v, 'bandpass', 1200 + Math.random() * 2400, 2.5, v.t + 0.2 + Math.random() * 1.4, 0.08, 0.35)
+  },
+  // Heavy ancient stone slab door slamming shut or grinding open.
+  stoneDoor(level = 0.9, pan = 0, slam = true) {
+    const v = voice(level, pan, 0.75)
+    if (!v) return
+    if (slam) {
+      filtered(v, 'lowpass', 240, 1.4, v.t, 0.35, 0.7, 130, 0.02)
+      tone(v, 'sine', 68, v.t + 0.24, 0.65, 1.15, 26, 0.003)
+      filtered(v, 'lowpass', 520, 0.8, v.t + 0.24, 0.5, 0.95, 90, 0.003)
+      for (const [f, a] of [[186, 0.22], [312, 0.16], [590, 0.1]]) tone(v, 'triangle', f, v.t + 0.24, 0.9, a, f * 0.96, 0.002)
+    } else {
+      filtered(v, 'lowpass', 210, 1.6, v.t, 2.2, 0.9, 120, 0.2)
+      filtered(v, 'bandpass', 720, 2.8, v.t, 2.0, 0.25, 380, 0.15)
+      tone(v, 'sine', 54, v.t, 2.1, 0.45, 42, 0.15)
+    }
+  },
+  // Uncanny, breathy, distorted human-like creepy grinning giggle for cursed
+  // NPCs in Basement Floor 2 and the twist reveal.
+  creepyLaugh(level = 0.55, pan = 0, pitch = 1) {
+    const v = voice(level, pan, 0.75)
+    if (!v) return
+    const { ctx } = v
+    const bursts = 4 + Math.floor(Math.random() * 4)
+    for (let k = 0; k < bursts; k++) {
+      const start = v.t + k * (0.145 + Math.random() * 0.055)
+      const dur = 0.11 + Math.random() * 0.045
+      const osc = ctx.createOscillator(), formant = ctx.createBiquadFilter(), g = ctx.createGain()
+      osc.type = 'sawtooth'
+      const f0 = (280 + Math.random() * 90 - k * 14) * pitch
+      osc.frequency.setValueAtTime(f0, start)
+      osc.frequency.exponentialRampToValueAtTime(f0 * (0.82 + Math.random() * 0.26), start + dur)
+      formant.type = 'bandpass'
+      formant.frequency.value = (1050 + (k % 2) * 320 + Math.random() * 240) * Math.sqrt(pitch)
+      formant.Q.value = 3.6
+      envelope(g.gain, start, 0.014, 0.42, dur * 0.35, dur * 0.75)
+      osc.connect(formant).connect(g).connect(v.gain)
+      osc.start(start)
+      osc.stop(start + dur + 0.08)
+      filtered(v, 'bandpass', 2200 * Math.sqrt(pitch), 2.5, start, dur, 0.22)
+    }
+  },
+  // Dry bone vertebrae snapping and cracking as the pilot twists his head 180°.
+  neckCrack(level = 0.95) {
+    const v = voice(level, 0, 0.35)
+    if (!v) return
+    for (const [at, f, amp] of [[0, 1650, 0.75], [0.22, 2200, 0.9], [0.46, 1380, 0.8], [0.68, 2600, 1.0], [0.95, 1920, 0.85], [1.18, 2950, 0.95]]) {
+      filtered(v, 'bandpass', f, 5.5, v.t + at, 0.042, amp, f * 0.55, 0.001)
+      tone(v, 'triangle', 175 + Math.random() * 70, v.t + at, 0.032, amp * 0.45, 75, 0.001)
+    }
+    filtered(v, 'bandpass', 620, 2.2, v.t, 1.4, 0.22, 950, 0.08)
+  },
+  // Piercing psychological horror sting for the pilot face reveal and B2 smash-cut.
+  twistSting(level = 1) {
+    const v = voice(level, 0, 0.7)
+    if (!v) return
+    for (const f of [110, 116.5, 466, 493.9, 1397, 1480, 2793]) tone(v, 'sawtooth', f, v.t, 2.4, 0.085, f * 1.03, 0.004)
+    tone(v, 'sine', 62, v.t, 1.4, 0.85, 24, 0.003)
+    filtered(v, 'highpass', 2400, 0.7, v.t, 0.65, 0.42)
+  },
 }
 
 // Persistent beds. Gains are set every frame from the scene state.

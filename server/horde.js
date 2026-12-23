@@ -1,17 +1,19 @@
 import { eyeHeight, slotFor, WEAPONS } from '../shared.js'
 import { clearPath, distance } from './geometry.js'
 import { navGrid, fieldTo, steer } from './grid.js'
-import { TIMES, RITE, inChamber } from '../crypt.js'
+import { TIMES, RITE, inChamber, inB2 } from '../crypt.js'
 
 // A bot shoots the bell this long into the wait, so human players get the
 // first chance to ring it.
 export const RING_AFTER = 12
-// Seconds into the sealed fight before bots focus the undead monk.
+// Seconds into the sealed fight before bots focus the undead masters.
 export const FOCUS = 3.5
-const feral = q => (q.role === 'zombie' || q.role === 'king') && q.hp > 0
-// While the seal stands, the living and the dead on either side of it can
-// see each other but never meet.
-const parted = (match, p, q) => match.seal === 'up' && inChamber(match.map, p) !== inChamber(match.map, q)
+const feral = q => (q.role === 'zombie' || q.role === 'king' || q.role === 'cursed') && q.hp > 0
+// While the seal or B2 gate stands, the living and the dead on either side of
+// it can see each other but never meet.
+const parted = (match, p, q) =>
+  (match.seal === 'up' && inChamber(match.map, p) !== inChamber(match.map, q)) ||
+  (match.b2Door === 'shut' && inB2(match.map, p) !== inB2(match.map, q))
 
 function sees(match, p, q, range) {
   const d = distance(p, q)
@@ -74,11 +76,13 @@ export function survivor(match, p, dt) {
   const spec = match.map.zombie, grid = navGrid(match.map), stage = match.stage
   if (brain.scan <= 0 || (brain.enemy && !feral(brain.enemy))) {
     let enemy = null, nearest = 15
-    // In the sealed chamber, the undead monk holds the seal. Once the first
-    // panic passes, bots shoot him first.
+    // In the sealed chamber, killing all three undead masters detonates the king
+    // and opens Basement Floor 2. Once the first panic passes, bots focus them.
     const calm = match.elapsed - match.riteAt > FOCUS
-    const monk = stage === 'fight' && calm && match.players.find(q => q.master === 'monk' && feral(q) && q.down <= 0)
-    if (monk && sees(match, p, monk, 26)) enemy = monk
+    const targetMaster = stage === 'fight' && calm && match.masters
+      .filter(q => feral(q) && q.down <= 0 && sees(match, p, q, 26))
+      .sort((a, b) => distance(p, a) - distance(p, b))[0]
+    if (targetMaster) enemy = targetMaster
     else for (const q of match.players) {
       if (!feral(q) || q.down > 0) continue
       const d = distance(p, q)
@@ -130,6 +134,13 @@ export function survivor(match, p, dt) {
       dist = fieldTo(grid, 'altar', goal)
       use = distance(p, spec.treasure) <= spec.treasure.r - 0.25
     }
+  } else if (stage === 'b2open' && p.role === 'human') {
+    // Follow down the secret passage behind the coffin into Basement Floor 2.
+    const k = p.spawn % spec.b2.spots.length
+    goal = spec.b2.spots[k]
+    dist = fieldTo(grid, 'b2spot' + k, goal)
+    pace = 0.9
+    look = spec.b2.treasure
   } else if (stage === 'fight' && (p.role === 'human' || p.role === 'bitten')) {
     // Sealed in with the dead: hold the chamber. Those shut out wait at the
     // north door and shoot through the seal.
@@ -230,7 +241,8 @@ export function undead(match, p, dt) {
     brain.scan = 0.2
   }
   const prey = brain.prey?.role === 'human' ? brain.prey : null
-  const range = p.king ? 2.25 : WEAPONS.claw.range
+  const cursed = p.role === 'cursed'
+  const range = p.king ? 2.25 : cursed ? 1.65 : WEAPONS.claw.range
   let target, fire = false
   if (prey) {
     target = { x: prey.x, z: prey.z }
@@ -251,6 +263,6 @@ export function undead(match, p, dt) {
   return {
     ...drive(p, brain.moving ? target : null, yaw, 1), yaw,
     pitch: prey ? Math.atan2(eye, Math.max(0.5, distance(p, prey))) : 0,
-    fire, sprint: true, jump: brain.dodge > 0.4 && Math.random() < 0.03,
+    fire, sprint: !cursed, jump: !cursed && brain.dodge > 0.4 && Math.random() < 0.03,
   }
 }

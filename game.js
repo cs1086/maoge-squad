@@ -197,8 +197,8 @@ function createMatch(socket,send,room,profile,menu,touch){
       inputs.length=0
       local={...player}
       if(player.role==='escaped'){
-        yaw=(art.heliYaw??2.28)-Math.PI/2
-        pitch=-.12
+        yaw=(art.heliYaw??2.28)
+        pitch=-.05
       }
     }
     state=next
@@ -243,7 +243,8 @@ function createMatch(socket,send,room,profile,menu,touch){
     if(!state||document.hidden)return
     if(now-pinged>2400){send({type:'ping',time:now});pinged=now}
     if(now-sent>=1000/35)transmit(now)
-    const active=me.hp&&me.role!=='escaped'&&(state.phase==='live'||state.phase==='waiting')&&!paused
+    const twist=zombie&&state.zombie?.stage==='twist'
+    const active=me.hp&&me.role!=='escaped'&&!twist&&(state.phase==='live'||state.phase==='waiting')&&!paused
     const input=sample()
     const prevX=local.x,prevZ=local.z
     if(active)movePlayer(local,input,ground(),dt)
@@ -260,7 +261,7 @@ function createMatch(socket,send,room,profile,menu,touch){
     recoil*=Math.exp(-dt*10)
     art.draw(dt,state,player,{moving,aim,sprint,swayX,swayY},view)
     swayX=swayY=0
-    ui.draw(now,state,me,player,art.camera,aim,moving,pressed('Tab'),latency)
+    ui.draw(now,state,me,player,art.camera,aim,moving,pressed('Tab'),latency,art.cinematic)
   }
   function resize(){art.resize();ui.resize()}
   function resume(){

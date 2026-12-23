@@ -2,23 +2,150 @@ import * as T from 'three'
 import { parts, group, release, sides, PI } from './parts.js'
 
 // Rescue helicopter. Nose towards -z, the cabin door open on the +x side.
+// Includes a hollow cabin interior with illuminated instrument console and a
+// 3D pilot whose head can twist 180 degrees to reveal a hideous rotten-toothed
+// grinning face during the ending twist.
+function buildPilot(root, material, glow) {
+  const seat = group(root, 0, 0.72, -1.42)
+  const suit = 0x2a332a, collar = 0x1e251e, harness = 0x161816, glove = 0x1e201e, helm = 0x263026
+  const skin = 0x999b8c, pale = 0xadb0a0, hollow = 0x5a5c50, bruise = 0x4b4244
+  const lip = 0x4e2928, gum = 0x380c0f, mouth = 0x0d0203, blood = 0x3b0807, drool = 0x707a44
+  const tooth = [0xd8cca0, 0xb89d58, 0x785628, 0x2a1d12, 0xcab678]
+
+  // Seated pilot body, thick jacket collar, shoulder harness & arms on controls.
+  let b = parts()
+  b.box(suit, 0, 350, 20, 450, 540, 270, 74)
+  b.rod(collar, [0, 580, 10], [0, 650, 4], 112, 98, 12)
+  b.box(suit, 0, 70, -140, 400, 180, 420, 60)
+  for (const s of sides) {
+    b.box(harness, s * 112, 370, -112, 52, 470, 28, 8)
+    b.box(harness, s * 112, 370, 148, 52, 470, 28, 8)
+    b.rod(suit, [s * 212, 510, -20], [s * 180, 290, -250], 68, 56, 10)
+    b.rod(suit, [s * 180, 290, -250], [s * 60, 340, -420], 52, 44, 10)
+    b.oval(glove, s * 44, 345, -445, 76, 68, 84)
+  }
+  b.rod(skin, [0, 625, 0], [0, 710, -6], 54, 50, 10)
+  b.mesh(seat, material)
+
+  // Articulated pilot head: rotates 0 -> PI (180 degrees) to stare backward.
+  const head = group(seat, 0, 0.67, -0.01)
+  b = parts()
+  // Pale corpse-ash asymmetric face facing -z (turns to +z at 180 deg).
+  b.oval(skin, 0, 96, -4, 170, 214, 194)
+  b.box(pale, 0, 126, -86, 134, 22, 32, 10)
+  b.oval(pale, -46, 76, -74, 52, 44, 42)
+  b.oval(pale, 48, 82, -74, 44, 36, 40)
+  b.oval(hollow, -48, 90, -82, 34, 24, 16)
+  b.oval(hollow, 48, 66, -78, 36, 28, 16)
+  b.oval(bruise, -30, 134, -90, 22, 14, 10)
+  b.oval(0x5c463e, 50, 88, -86, 12, 12, 9)
+  // Crooked nose with dark nostrils.
+  b.oval(pale, 3, 92, -101, 32, 34, 28)
+  b.oval(0x160a09, -8, 81, -107, 11, 8, 8)
+  b.oval(0x160a09, 12, 82, -106, 13, 9, 8)
+  // Wide unblinking bloodshot staring eyes, completely clear of the helmet brow!
+  for (const s of sides) {
+    b.oval(0x1e1418, s * 35, 108, -90, 48, 36, 18)
+    b.oval(0xede7cf, s * 35, 108 + (s > 0 ? 2 : 0), -96, 32, s > 0 ? 23 : 21, 14)
+    b.oval(0x881c16, s * 46, 108 + (s > 0 ? 2 : 0), -99, 8, 6, 4)
+    b.oval(0x080606, s * 35, 108 + (s > 0 ? 2 : 0), -103, s > 0 ? 6.5 : 8.5, s > 0 ? 6.5 : 8.5, 5)
+    b.box(0x261d17, s * 35, 126, -96, 40, 7, 12, 3, 0, 0, -s * 0.22)
+  }
+  // Recessed dark mouth, thin corpse-bruised stretched upper lip, dark gums & 11 rotten teeth.
+  b.oval(mouth, 0, 56, -74, 108, 56, 48)
+  b.box(lip, 0, 70, -95, 92, 9, 16, 4)
+  b.box(gum, 0, 65, -94, 94, 10, 16, 4)
+  for (const s of sides) {
+    b.box(lip, s * 48, 73, -86, 28, 7, 12, 3, 0, s * 0.42, s * 0.34)
+    b.box(blood, s * 54, 71, -84, 18, 5, 10, 2, 0, s * 0.45, s * 0.38)
+  }
+  for (let i = 0; i < 11; i++) {
+    if (i === 3) continue
+    const u = (i - 5) / 5
+    const x = u * 46, y = 62 + u * u * 10, z = -101 + u * u * 18
+    const h = 15 + ((i * 11) % 4) * 3.4
+    const tilt = ((i % 3) - 1) * 0.16 + u * 0.2
+    b.box(tooth[(i * 7 + 1) % tooth.length], x, y - h / 2, z, 8.4, h, 8, 1.6, (i % 2 ? 0.12 : -0.06), u * 0.35, tilt)
+  }
+  // Flight helmet tilted back (+x) so the front rim sits cleanly above the brow,
+  // while the rear shell covers the back of the head from the passenger seat.
+  b.add(new T.SphereGeometry(1, 20, 10, 0, PI * 2, 0, PI * 0.50).scale(128, 122, 134), helm, 0, 132, 14, 0.22)
+  b.box(helm, 0, 96, 114, 186, 152, 62, 26)
+  // Flipped-up tinted flight visor resting high on the helmet brow.
+  b.box(0x141a1d, 0, 194, -92, 144, 48, 30, 12, -0.45)
+  for (const s of sides) {
+    b.oval(0x1b1e1c, s * 116, 98, 18, 50, 92, 86)
+    b.rod(0x3a403a, [s * 128, 98, 18], [s * 140, 98, 18], 34, 30)
+  }
+  b.rod(0x161616, [-116, 76, -8], [-74, 48, -96], 5)
+  b.mesh(head, material)
+
+  // Eye glints aligned cleanly on the exposed staring pupils.
+  const glints = parts()
+  for (const s of sides) glints.oval(0xffffff, s * 35 - 2, 110 + (s > 0 ? 2 : 0), -106, 3.2, 3.2, 2)
+  glints.mesh(head, glow)
+
+  // Articulated lower jaw: stretched wide with jagged rotten lower teeth & drool.
+  const jaw = group(head, 0, 0.048, -0.024)
+  b = parts()
+  b.oval(skin, 0, -28, -46, 134, 62, 112)
+  b.oval(pale, 0, -44, -76, 78, 36, 46)
+  b.oval(mouth, 0, -2, -52, 96, 32, 48)
+  b.oval(0x4c1a1d, 0, -8, -64, 50, 16, 40)
+  b.box(lip, 0, -16, -78, 84, 8, 14, 4)
+  b.box(gum, 0, -10, -76, 84, 10, 16, 4)
+  for (let i = 0; i < 10; i++) {
+    if (i === 6) continue
+    const u = (i - 4.5) / 4.5
+    const x = u * 40, y = -8 + u * u * 9, z = -82 + u * u * 16
+    const h = 14 + ((i * 13) % 4) * 3.0
+    const tilt = ((i % 3) - 1) * 0.18 - u * 0.16
+    b.box(tooth[(i * 5 + 2) % tooth.length], x, y + h / 2, z, 8, h, 7.5, 1.5, -0.08, u * 0.3, tilt)
+  }
+  b.rod(blood, [18, -18, -86], [21, -54, -80], 5.5, 2.5, 5)
+  b.rod(drool, [-12, -16, -86], [-14, -64, -81], 4.5, 2, 5)
+  b.mesh(jaw, material)
+
+  return { seat, head, jaw }
+}
+
 export function createHeli() {
   const root = new T.Group()
   const material = new T.MeshLambertMaterial({ vertexColors: true })
-  const glass = new T.MeshPhongMaterial({ color: 0x0d1a24, shininess: 90, specular: 0x6688aa, transparent: true, opacity: 0.85 })
+  const glass = new T.MeshPhongMaterial({ color: 0x0d1a24, shininess: 90, specular: 0x6688aa, transparent: true, opacity: 0.42, side: T.DoubleSide })
   const glow = new T.MeshBasicMaterial({ vertexColors: true, fog: false })
-  const body = 0x2f3a2c, dark = 0x1b1f1a, stripe = 0xd8d2c0, metal = 0x55585a
+  const body = 0x2f3a2c, dark = 0x1b1f1a, inner = 0x1f241f, trim = 0x2d332c, stripe = 0xd8d2c0, metal = 0x55585a
   let b = parts()
-  // Cabin, nose and engine housing.
-  b.box(body, 0, 1500, 0, 2100, 1900, 4200, 300)
-  b.box(body, 0, 1250, -2700, 1800, 1300, 1500, 400)
+  // Hollow fuselage shell: floor, roof, left wall, rear bulkhead, front-right
+  // and rear-right jambs around the open +x doorway, plus lower nose cowling.
+  b.box(body, 0, 590, -100, 2100, 140, 4400, 60)
+  b.box(body, 0, 2390, 0, 2100, 160, 4200, 60)
+  b.box(body, -1000, 1500, 0, 120, 1800, 4200, 40)
+  b.box(body, 0, 1500, 2030, 2100, 1800, 140, 40)
+  b.box(body, 1000, 1500, -1350, 120, 1800, 1500, 40)
+  b.box(body, 1000, 1500, 1650, 120, 1800, 900, 40)
+  b.box(body, 1000, 2290, 300, 120, 220, 1800, 20)
+  // Lower nose housing (leaves the upper cockpit windshield open to the night sky).
+  b.box(body, 0, 960, -2750, 1840, 740, 1500, 260)
+  // Windshield A-pillars and center mullion.
+  for (const s of sides) b.rod(dark, [s * 880, 1300, -2600], [s * 920, 2320, -2060], 56, 56, 8)
+  b.rod(dark, [0, 1300, -2800], [0, 2320, -2080], 34, 34, 6)
+  // Engine housing and exterior stripes.
   b.box(body, 0, 2650, 400, 1400, 600, 2600, 200)
   b.box(dark, 0, 2950, 400, 600, 300, 900, 80)
-  b.box(stripe, 0, 1250, 0, 2120, 160, 4220, 20)
-  b.box(0x8a1c14, 0, 1060, 0, 2124, 60, 4224, 10)
-  // The open door shows a lit cabin.
-  b.box(0x0a0c0b, 1052, 1550, 300, 20, 1500, 1800)
+  b.box(stripe, -1062, 1250, 0, 12, 160, 4220)
+  b.box(0x8a1c14, -1064, 1060, 0, 12, 60, 4224)
+  b.box(stripe, 1062, 1250, -1350, 12, 160, 1500)
+  b.box(stripe, 1062, 1250, 1650, 12, 160, 900)
   b.box(dark, 1060, 2350, 300, 40, 60, 2000)
+  // Interior cabin framing, cockpit dashboard, cyclic stick and pilot seat.
+  for (const z of [-1350, -400, 600, 1550]) b.box(trim, 0, 2280, z, 1860, 70, 90)
+  b.box(inner, 0, 1080, -2180, 1760, 560, 520, 40)
+  b.box(dark, 0, 1340, -2120, 1660, 140, 420, 24, 0.25)
+  b.rod(metal, [0, 660, -1840], [0, 1140, -1840], 18, 16, 6)
+  b.box(dark, 0, 960, -1240, 540, 640, 110, 30)
+  b.box(dark, 0, 680, -1480, 540, 120, 520, 30)
+  b.box(inner, -740, 960, 400, 340, 90, 2200, 20)
   // Tail boom and fins.
   b.rod(body, [0, 2100, 2000], [0, 2350, 8200], 560, 260, 12)
   b.box(body, 0, 3100, 8100, 120, 1600, 900, 40, -0.35)
@@ -37,15 +164,26 @@ export function createHeli() {
   const cockpit = new T.Mesh(new T.SphereGeometry(1, 16, 10, 0, PI * 2, 0, PI / 2), glass)
   cockpit.scale.set(0.92, 0.95, 1.1)
   cockpit.rotation.x = -PI / 2
-  cockpit.position.set(0, 1.55, -3.3)
+  cockpit.position.set(0, 1.55, -2.55)
   root.add(cockpit)
+  // Exterior nav lights + glowing cockpit avionics gauges & radar screen.
   const lights = parts()
   lights.oval(0xff2a1a, -1060, 1500, -1500, 80, 80, 80)
   lights.oval(0x2aff5a, 1060, 1500, -1500, 80, 80, 80)
   lights.oval(0xfff4d8, 0, 500, -3160, 200, 160, 40)
   lights.box(0xffc987, 900, 2200, 300, 30, 40, 1400)
   lights.oval(0xff2a1a, 0, 3950, 8300, 90, 90, 90)
+  // Glowing cockpit instrument panel dials visible from the passenger seat.
+  lights.box(0x3aff88, -420, 1300, -1930, 240, 150, 10)
+  lights.box(0x2cd47a, 0, 1300, -1930, 320, 140, 10)
+  lights.box(0xffa438, 420, 1300, -1930, 220, 120, 10)
+  for (let i = -3; i <= 3; i++) lights.oval(i % 2 ? 0xff4028 : 0x56ffaa, i * 180, 1180, -1925, 24, 24, 10)
   const beacon = lights.mesh(root, glow)
+  // Pilot seated in front + dedicated cabin light (activated during the twist).
+  const pilot = buildPilot(root, material, glow)
+  const cabinLight = new T.PointLight(0xffb470, 0, 5.5, 1.3)
+  cabinLight.position.set(0.1, 1.88, -0.78)
+  root.add(cabinLight)
   // Rotors spin about their hubs.
   const rotor = group(root, 0, 3.4, 0.4)
   b = parts()
@@ -65,7 +203,13 @@ export function createHeli() {
   b.mesh(tail, material)
   let angle = 0, blink = 0
   return {
-    root,
+    root, pilot, cabinLight,
+    setPilot({ turn = 0, tilt = 0, grin = 0, light = 0, color = 0xffb470 } = {}) {
+      pilot.head.rotation.set(tilt * 0.15, turn, tilt)
+      pilot.jaw.rotation.x = -grin
+      cabinLight.intensity = light
+      cabinLight.color.setHex(color)
+    },
     update(dt, spin = 1) {
       angle += dt * spin * 24
       rotor.rotation.y = angle

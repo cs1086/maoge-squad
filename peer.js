@@ -26,17 +26,19 @@ function validRoom(m, code) {
     && Array.isArray(m.members) && m.members.length <= MAX_PLAYERS
     && m.members.every(p => validId(p.id) && validName(p.name) && oneOf(p.side,SIDES))
 }
-// Zombie rooms add the undead: twelve raiders, the king and his burial corpses.
+// Zombie rooms add the undead: twelve raiders, the king, his burial corpses,
+// and up to six extra cursed NPCs in Basement Floor 2 when bots are off.
 function validZombie(m) {
   const z = m.zombie
   if (!z || typeof z !== 'object') return false
   if (!oneOf(z.stage,STAGES) || !oneOf(z.heli,['away','inbound','landed','leaving'])) return false
   if (!oneOf(z.rite,RITES) || !oneOf(z.seal,['none','chant','up','broken'])) return false
-  if (![z.elapsed,z.riteTime].every(Number.isFinite)) return false
+  if (typeof z.b2Open !== 'boolean' || !oneOf(z.b2Door,['none','shut','open']) || typeof z.kingExploded !== 'boolean') return false
+  if (![z.elapsed,z.riteTime,z.twistTime].every(Number.isFinite)) return false
   if (![z.awakener,z.ringer].every(id => id === null || validId(id))) return false
   if (z.line !== null && !(z.line && Object.hasOwn(LINES,z.line.id) && Number.isFinite(z.line.t))) return false
   const t = z.treasure
-  if (!validSpatial(t) || !(t.carrier === null || validId(t.carrier)) || typeof t.home !== 'boolean') return false
+  if (!validSpatial(t) || !(t.carrier === null || validId(t.carrier)) || typeof t.home !== 'boolean' || typeof t.real !== 'boolean') return false
   return m.players.every(p => oneOf(p.role,zombieRoles) && oneOf(p.kind,['raider','king','ghoul','monk','taoist','hunter'])
     && [p.speed,p.turn,p.down,p.bites,p.downs,p.escapes].every(Number.isFinite))
 }

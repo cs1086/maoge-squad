@@ -269,7 +269,7 @@ function buildBoards(spec, B, paper) {
 }
 
 export function rite({ scene, camera, map, hud, glow, puffs, beam, pan, level, director, mobile }) {
-  const spec = map.zombie, B = map.bottom
+  const spec = map.zombie, B = map.b1 ?? map.bottom
   const paper = new T.MeshLambertMaterial({ map: paperTexture(['敕', '令', '封', '墓']), side: T.DoubleSide })
   const disposables = [paper]
   const distance = p => Math.hypot(p.x - camera.position.x, (p.y ?? 0) - camera.position.y, p.z - camera.position.z)
@@ -491,17 +491,18 @@ export function rite({ scene, camera, map, hud, glow, puffs, beam, pan, level, d
   const speaker = () => shown.id && clock - shown.start < LINE_TIME + 0.3 ? LINES[shown.id][0] : null
   // A master's situation for their body; nightfall's actors read it.
   function situation(p, moving) {
-    const kind = p.kind, t = riteClock, turned = p.role === 'zombie'
+    const kind = p.kind, t = riteClock, turned = p.role === 'zombie', dead = p.role === 'dead' || !p.hp
     let mode = 'stand'
-    if (turned) mode = p.down > 0 ? 'down' : 'undead'
+    if (dead) mode = 'down'
+    else if (turned) mode = p.down > 0 ? 'down' : 'undead'
     else if (stage === 'arrival') mode = arrival(kind, t).ride ? 'ride' : 'pose'
     else if (riteName === 'mist') mode = 'mist'
     else if (moving > 0.25) mode = 'run'
     else if (riteName === 'chant' || riteName === 'guard') mode = kind === 'monk' ? 'chant' : 'ready'
     return {
-      mode, t, moving, turned, down: p.down > 0, flash: p.flash || 0, floor: p.y,
-      talk: speaker() === kind ? clock - shown.start : -1,
-      holy: kind === 'monk' && !turned && ((stage === 'arrival' && t < 12.4) || seal === 'chant' || seal === 'up') ? 1 : 0,
+      mode, t, moving, turned, down: dead || p.down > 0, flash: p.flash || 0, floor: p.y,
+      talk: !dead && speaker() === kind ? clock - shown.start : -1,
+      holy: kind === 'monk' && !turned && !dead && ((stage === 'arrival' && t < 12.4) || seal === 'chant' || seal === 'up') ? 1 : 0,
       reading: kind === 'hunter' && riteName === 'watch',
       sheathed: !(stage === 'arrival' && t < 5.6),
     }
