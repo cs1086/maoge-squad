@@ -242,7 +242,7 @@ export function undead(match, p, dt) {
   }
   const prey = brain.prey?.role === 'human' ? brain.prey : null
   const cursed = p.role === 'cursed'
-  const range = p.king ? 2.25 : cursed ? 1.65 : WEAPONS.claw.range
+  const range = p.king ? 2.25 : cursed ? 2.3 : WEAPONS.claw.range
   let target, fire = false
   if (prey) {
     target = { x: prey.x, z: prey.z }
@@ -251,8 +251,9 @@ export function undead(match, p, dt) {
       p.lunge = 0.7
       brain.lunge = 4 + Math.random() * 2
     }
-    brain.moving = d > range * 0.6
-    if (d < range - 0.12 && Math.abs(prey.y - p.y) < 1.5) fire = true
+    // Cursed NPCs creep close and stare/grin eerily without actually attacking.
+    brain.moving = cursed ? d > 2.35 : d > range * 0.6
+    if (!cursed && d < range - 0.12 && Math.abs(prey.y - p.y) < 1.5) fire = true
   } else {
     const dist = p.king && match.chase ? match.chase : match.hunt
     target = dist ? travel(match, p, dist, null) : null

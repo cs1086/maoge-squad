@@ -31,10 +31,11 @@ export const DAZE = 2
 export { TIMES, RITE }
 const NAMES = ['阿龍', '大熊', '老K', '眼鏡仔', '阿財', '鐵頭', '小六', '阿彪', '老許', '阿萍', '黑狗', '小馬']
 const ROLES = ['human', 'bitten', 'zombie', 'king', 'escaped', 'master', 'cursed', 'dead']
-export const STAGES = ['bell', 'arrival', 'explore', 'rising', 'fight', 'b2open', 'b2', 'escape', 'board', 'twist']
+export const STAGES = ['bell', 'arrival', 'explore', 'rising', 'fight', 'b2open', 'b2', 'escape', 'board', 'twist', 'crash', 'truth', 'clear']
 export const RITES = ['away', 'arrive', 'charge', 'watch', 'chant', 'guard', 'mist', 'turned']
 // Nobody bites before the masters fall.
 const CALM = new Set(['bell', 'arrival', 'explore', 'rising'])
+const CINEMATIC = new Set(['twist', 'crash', 'truth', 'clear'])
 const kindOf = p => p.king ? 'king' : p.ghoul ? 'ghoul' : p.master ?? 'raider'
 
 function brain() {
@@ -108,6 +109,8 @@ export class ZombieMatch extends Match {
     this.b2Open = false
     this.b2Door = 'none'
     this.b2EnterAt = 0
+    this.b2Kills = 0
+    this.ending = 'none'
     this.twistAt = 0
     this.masterProvoked = false
     this.line = null
@@ -387,7 +390,7 @@ export class ZombieMatch extends Match {
     if (p.role !== 'human' || t.carrier || p.y > t.y + 0.6) return null
     if (this.stage === 'explore' && this.seal !== 'up') return null
     if (CALM.has(this.stage) && this.stage !== 'explore') return null
-    if (this.stage === 'twist') return null
+    if (CINEMATIC.has(this.stage)) return null
     const reach = t.home ? (t.real ? spec.b2.treasure.r : spec.treasure.r) : 1.4
     const base = t.home ? t.y - 1.15 : t.y - 0.25
     if (distance(p, t) > reach || Math.abs(p.y - base) > 1.35) return null
@@ -545,9 +548,13 @@ export class ZombieMatch extends Match {
 
   checkB2Unlock() {
     if (this.stage !== 'b2') return
-    const cursedAlive = this.players.some(p => p.role === 'cursed' && p.hp > 0)
     const gotPearl = this.treasure.real && (!this.treasure.home || !!this.treasure.carrier)
-    if (!cursedAlive && gotPearl) this.unlockB2()
+    if (!gotPearl) return
+    // Pacifist path: taking the real pearl without killing anyone in B2 opens
+    // the stone gate immediately. Once first blood is drawn (b2Kills > 0), all
+    // grinning NPCs must be killed before the gate opens.
+    const cursedAlive = this.players.some(p => p.role === 'cursed' && p.hp > 0)
+    if (this.b2Kills === 0 || !cursedAlive) this.unlockB2()
   }
 
   unlockB2() {
@@ -559,13 +566,46 @@ export class ZombieMatch extends Match {
   }
 
   startTwist() {
-    if (this.stage === 'twist') return
+    if (CINEMATIC.has(this.stage)) return
     this.stage = 'twist'
+    this.ending = 'truth'
     this.time = TIMES.twist
     this.twistAt = this.elapsed
     this.heli = 'leaving'
     this.grenades = []
+    for (const p of this.players) {
+      p.reload = p.progress = p.flash = 0
+      p.pending = null
+      if (p.input) p.input = { yaw: p.yaw, pitch: p.pitch, fire: false }
+    }
+  }
+
+  shootPilot(p) {
+    if (this.stage !== 'twist') return
+    this.stage = 'crash'
+    this.time = TIMES.crash
+    this.twistAt = this.elapsed
+    this.shots.push({
+      type: 'shot', id: p.id, weapon: p.primary || 'rifle',
+      x: rounded(p.x), y: rounded(p.y + 1.5), z: rounded(p.z),
+      hit: null, kill: true, head: true,
+    })
+  }
+
+  startClear() {
+    if (CINEMATIC.has(this.stage)) return
+    this.stage = 'clear'
+    this.ending = 'clear'
+    this.time = TIMES.clear
+    this.twistAt = this.elapsed
+    this.heli = 'leaving'
+    this.grenades = []
     for (const p of this.players) p.reload = p.progress = p.flash = 0
+  }
+
+  beginEnding() {
+    if (this.b2Kills === 0) this.startClear()
+    else this.startTwist()
   }
 
   // Fallback if the sealed fight times out without killing all three masters.
@@ -593,7 +633,7 @@ export class ZombieMatch extends Match {
     p.escapes++
     this.escaped++
     if (this.kingExploded && !this.crew.some(q => !q.bot && (q.role === 'human' || q.role === 'bitten') && q.hp > 0)) {
-      this.startTwist()
+      this.beginEnding()
     }
   }
 
@@ -655,6 +695,7 @@ export class ZombieMatch extends Match {
         victim.role = 'dead'
         victim.down = 0
         victim.feed = 0
+        this.b2Kills++
       }
     } else if (victim?.role === 'zombie' && victim.hp > 0 && !victim.down) {
       // Only the dead take damage here. Raiders can only be bitten.
@@ -704,31 +745,9 @@ export class ZombieMatch extends Match {
   bite(p, input) {
     p.cooldown = Math.max(0, p.cooldown - STEP)
     if (!input.fire || p.cooldown > 1e-7 || CALM.has(this.stage)) return
-    if (p.role === 'cursed') {
-      const range = 1.65
-      p.cooldown = 1.25
-      const victim = this.biteTarget(p, range)
-      const y = p.y + eyeHeight(p)
-      const point = victim ? { x: victim.x, y: victim.y + 1.25, z: victim.z } :
-        { x: p.x - Math.sin(p.yaw) * range, y: y + Math.sin(p.pitch) * range, z: p.z - Math.cos(p.yaw) * range }
-      let kill = false
-      if (victim) {
-        victim.hp = Math.max(0, victim.hp - CURSED_DAMAGE)
-        p.feed = 0.45
-        if (!victim.hp) {
-          kill = true
-          victim.role = 'dead'
-          victim.deaths++
-          p.kills++
-          if (this.treasure.carrier === victim.id) this.drop(victim)
-        }
-      }
-      this.shots.push({
-        type: 'shot', id: p.id, weapon: 'claw', x: rounded(point.x), y: rounded(point.y), z: rounded(point.z),
-        hit: victim?.id ?? null, kill, head: false,
-      })
-      return
-    }
+    // In reality the B2 teammates are only coming over to check on you; they
+    // never attack or injure the player.
+    if (p.role === 'cursed') return
     const range = p.king ? 2.25 : WEAPONS.claw.range
     p.cooldown = p.king ? 0.85 : WEAPONS.claw.interval
     const victim = this.biteTarget(p, range)
@@ -814,7 +833,16 @@ export class ZombieMatch extends Match {
   }
 
   step(p) {
-    if (p.role === 'escaped' || p.role === 'dead' || this.stage === 'twist') return
+    if (this.stage === 'twist') {
+      // Wait indefinitely inside the helicopter until a boarded human pulls the trigger.
+      if (!p.bot && p.role === 'escaped') {
+        const input = p.pending ?? p.input
+        p.pending = null
+        if (input?.fire && this.elapsed - this.twistAt >= 4.2) this.shootPilot(p)
+      }
+      return
+    }
+    if (p.role === 'escaped' || p.role === 'dead' || CINEMATIC.has(this.stage)) return
     if (p.king && !this.awake) return
     if (p.king && this.stage === 'rising') return this.wake(p)
     if (p.king && this.stage === 'fight' && this.elapsed - this.riteAt < KING_WAIT) return this.watch(p)
@@ -895,17 +923,25 @@ export class ZombieMatch extends Match {
       return
     }
     if (this.stage === 'board') {
-      if (this.escaped > 0 && this.kingExploded) return this.startTwist()
+      if (this.escaped > 0 && this.kingExploded) return this.beginEnding()
       return this.conclude(true)
     }
-    if (this.stage === 'twist') return this.finish('red', '你從未離開過地下二層…… THE END')
+    if (this.stage === 'crash') {
+      this.stage = 'truth'
+      this.time = TIMES.truth
+      this.twistAt = this.elapsed
+      return
+    }
+    if (this.stage === 'truth') return this.finish('blue', 'GAME OVER')
+    if (this.stage === 'clear') return this.finish('red', 'MISSION CLEAR')
     this.conclude(true)
   }
 
   tick() {
     this.shots.length = 0
     if (this.phase === 'waiting') return
-    this.time = Math.max(0, this.time - STEP)
+    // The helicopter standoff stays active until the player chooses to shoot.
+    if (this.stage !== 'twist') this.time = Math.max(0, this.time - STEP)
     if (this.phase === 'end') {
       if (this.time < 1e-7) this.reset()
       return
@@ -925,9 +961,13 @@ export class ZombieMatch extends Match {
       return
     }
     this.elapsed += STEP
-    if (this.time < 1e-7) this.advance()
+    if (this.stage !== 'twist' && this.time < 1e-7) this.advance()
     if (this.phase !== 'live') return
-    if (this.stage === 'twist') return
+    if (this.stage === 'twist') {
+      for (const p of this.players) this.step(p)
+      return
+    }
+    if (CINEMATIC.has(this.stage)) return
     this.script()
     if (this.awake) {
       const since = this.elapsed - this.woke
@@ -953,8 +993,8 @@ export class ZombieMatch extends Match {
         return
       }
     }
-    if (this.awake && this.stage !== 'twist' && !this.players.some(p => p.role === 'human' || p.role === 'bitten')) {
-      if (this.escaped > 0 && this.kingExploded) this.startTwist()
+    if (this.awake && !CINEMATIC.has(this.stage) && !this.players.some(p => p.role === 'human' || p.role === 'bitten')) {
+      if (this.escaped > 0 && this.kingExploded) this.beginEnding()
       else this.conclude(false)
     }
   }
@@ -975,7 +1015,8 @@ export class ZombieMatch extends Match {
         stage: this.stage, heli: this.heli, elapsed: rounded(this.elapsed), awakener: this.awakener ?? null,
         ringer: this.ringer, rite: this.rite, riteTime: rounded(this.elapsed - this.riteAt), seal: this.seal, line,
         b2Open: this.b2Open, b2Door: this.b2Door, kingExploded: this.kingExploded,
-        twistTime: this.stage === 'twist' ? rounded(this.elapsed - this.twistAt) : 0,
+        b2Kills: this.b2Kills, ending: this.ending,
+        twistTime: CINEMATIC.has(this.stage) ? rounded(this.elapsed - this.twistAt) : 0,
         treasure: {
           x: rounded(this.treasure.x), y: rounded(this.treasure.y), z: rounded(this.treasure.z),
           carrier: this.treasure.carrier, home: this.treasure.home, real: !!this.treasure.real,

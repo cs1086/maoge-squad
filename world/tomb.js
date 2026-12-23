@@ -510,10 +510,11 @@ export function buildTomb(scene, map, renderer, { mobile = false } = {}) {
   let blood = 0, ghost = 0, depth = 0
   function setLamp(i, on) { lamps[i].target = on ? 1 : 0 }
   function update(dt, clock, view = {}) {
-    const { camera, awake = false, undead = false, snap = false } = view
+    const { camera, awake = false, undead = false, snap = false, calm = false } = view
     if (camera) camPos.copy(camera.position)
-    blood = T.MathUtils.damp(blood, awake ? 1 : 0, 0.8, dt)
-    ghost = T.MathUtils.damp(ghost, awake ? 1 : 0, 2.2, dt)
+    const wantBlood = awake && !calm ? 1 : 0
+    blood = snap || calm ? wantBlood : T.MathUtils.damp(blood, wantBlood, 0.8, dt)
+    ghost = snap || calm ? wantBlood : T.MathUtils.damp(ghost, wantBlood, 2.2, dt)
     heavens.material.uniforms.time.value = clock
     heavens.material.uniforms.blood.value = blood
     fire.flame.material.uniforms.time.value = fire.halo.material.uniforms.time.value = clock
@@ -524,12 +525,14 @@ export function buildTomb(scene, map, renderer, { mobile = false } = {}) {
     const deep = T.MathUtils.clamp((-camPos.y - 7.5) / 3.5, 0, 1)
     depth = snap ? under : T.MathUtils.damp(depth, under, 3, dt)
     scene.fog.color.copy(fogOut).lerp(fogIn, depth).lerp(fogRed, blood * (1 - depth) * 0.6)
-    if (deep > 0.01) scene.fog.color.lerp(new T.Color(0x040706), deep * 0.85)
+    if (deep > 0.01) scene.fog.color.lerp(new T.Color(calm ? 0x100d0a : 0x040706), deep * 0.85)
     if (undead) scene.fog.color.lerp(new T.Color(0x220806), 0.6)
-    scene.fog.density = T.MathUtils.lerp(0.02, 0.055 + deep * 0.01, depth) * (undead ? 0.7 : 1)
+    scene.fog.density = calm
+      ? T.MathUtils.lerp(0.014, 0.032, depth)
+      : T.MathUtils.lerp(0.02, 0.055 + deep * 0.01, depth) * (undead ? 0.7 : 1)
     scene.background.copy(scene.fog.color)
-    dome.intensity = (T.MathUtils.lerp(1.5, 0.22 + deep * 0.08, depth) + (undead ? 1.6 : 0)) * (1 - blood * 0.15)
-    dome.color.setHex(undead ? 0x7a3a34 : deep > 0.5 ? 0x3a5248 : 0x3a4a6e)
+    dome.intensity = (T.MathUtils.lerp(1.5, calm ? 0.55 : 0.22 + deep * 0.08, depth) + (undead ? 1.6 : 0)) * (1 - blood * 0.15)
+    dome.color.setHex(undead ? 0x7a3a34 : calm && deep > 0.5 ? 0x5c4734 : deep > 0.5 ? 0x3a5248 : 0x3a4a6e)
     moon.intensity = 2.6 * (1 - blood * 0.3)
     moon.color.setHex(0x9db2ff).lerp(new T.Color(0xff5a40), blood * 0.7)
     // Lamp flames: on or out, ghostly green once the king is awake.

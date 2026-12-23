@@ -11,25 +11,46 @@ function buildPilot(root, material, glow) {
   const skin = 0x999b8c, pale = 0xadb0a0, hollow = 0x5a5c50, bruise = 0x4b4244
   const lip = 0x4e2928, gum = 0x380c0f, mouth = 0x0d0203, blood = 0x3b0807, drool = 0x707a44
   const tooth = [0xd8cca0, 0xb89d58, 0x785628, 0x2a1d12, 0xcab678]
+  const humanSkin = 0xc69676, humanWarm = 0xd2a484, humanHair = 0x271e18
 
-  // Seated pilot body, thick jacket collar, shoulder harness & arms on controls.
+  // Lower pelvis & thighs stay anchored on the pilot seat.
   let b = parts()
-  b.box(suit, 0, 350, 20, 450, 540, 270, 74)
-  b.rod(collar, [0, 580, 10], [0, 650, 4], 112, 98, 12)
   b.box(suit, 0, 70, -140, 400, 180, 420, 60)
-  for (const s of sides) {
-    b.box(harness, s * 112, 370, -112, 52, 470, 28, 8)
-    b.box(harness, s * 112, 370, 148, 52, 470, 28, 8)
-    b.rod(suit, [s * 212, 510, -20], [s * 180, 290, -250], 68, 56, 10)
-    b.rod(suit, [s * 180, 290, -250], [s * 60, 340, -420], 52, 44, 10)
-    b.oval(glove, s * 44, 345, -445, 76, 68, 84)
-  }
-  b.rod(skin, [0, 625, 0], [0, 710, -6], 54, 50, 10)
   b.mesh(seat, material)
 
-  // Articulated pilot head: rotates 0 -> PI (180 degrees) to stare backward.
-  const head = group(seat, 0, 0.67, -0.01)
+  // Upper torso pivots at the waist so the pilot can slump forward when shot.
+  const torso = group(seat, 0, 0.08, 0)
   b = parts()
+  b.box(suit, 0, 270, 20, 450, 540, 270, 74)
+  b.rod(collar, [0, 500, 10], [0, 570, 4], 112, 98, 12)
+  for (const s of sides) {
+    b.box(harness, s * 112, 290, -112, 52, 470, 28, 8)
+    b.box(harness, s * 112, 290, 148, 52, 470, 28, 8)
+    b.rod(suit, [s * 212, 430, -20], [s * 180, 210, -250], 68, 56, 10)
+    b.rod(suit, [s * 180, 210, -250], [s * 60, 260, -420], 52, 44, 10)
+    b.oval(glove, s * 44, 265, -445, 76, 68, 84)
+  }
+  b.mesh(torso, material)
+
+  // Articulated pilot head: rotates 0 -> PI (180 degrees) to stare backward.
+  const head = group(torso, 0, 0.59, -0.01)
+
+  // Shared flight helmet, flipped-up visor, headset cups and boom mic.
+  b = parts()
+  b.add(new T.SphereGeometry(1, 20, 10, 0, PI * 2, 0, PI * 0.50).scale(128, 122, 134), helm, 0, 132, 14, 0.22)
+  b.box(helm, 0, 96, 114, 186, 152, 62, 26)
+  b.box(0x141a1d, 0, 194, -92, 144, 48, 30, 12, -0.45)
+  for (const s of sides) {
+    b.oval(0x1b1e1c, s * 116, 98, 18, 50, 92, 86)
+    b.rod(0x3a403a, [s * 128, 98, 18], [s * 140, 98, 18], 34, 30)
+  }
+  b.rod(0x161616, [-116, 76, -8], [-74, 48, -96], 5)
+  b.mesh(head, material)
+
+  // --- Horror face (rotten-toothed hallucination in `twist`) ---
+  const horrorFace = group(head, 0, 0, 0)
+  b = parts()
+  b.rod(skin, [0, -45, 10], [0, 40, 4], 54, 50, 10)
   // Pale corpse-ash asymmetric face facing -z (turns to +z at 180 deg).
   b.oval(skin, 0, 96, -4, 170, 214, 194)
   b.box(pale, 0, 126, -86, 134, 22, 32, 10)
@@ -67,26 +88,15 @@ function buildPilot(root, material, glow) {
     const tilt = ((i % 3) - 1) * 0.16 + u * 0.2
     b.box(tooth[(i * 7 + 1) % tooth.length], x, y - h / 2, z, 8.4, h, 8, 1.6, (i % 2 ? 0.12 : -0.06), u * 0.35, tilt)
   }
-  // Flight helmet tilted back (+x) so the front rim sits cleanly above the brow,
-  // while the rear shell covers the back of the head from the passenger seat.
-  b.add(new T.SphereGeometry(1, 20, 10, 0, PI * 2, 0, PI * 0.50).scale(128, 122, 134), helm, 0, 132, 14, 0.22)
-  b.box(helm, 0, 96, 114, 186, 152, 62, 26)
-  // Flipped-up tinted flight visor resting high on the helmet brow.
-  b.box(0x141a1d, 0, 194, -92, 144, 48, 30, 12, -0.45)
-  for (const s of sides) {
-    b.oval(0x1b1e1c, s * 116, 98, 18, 50, 92, 86)
-    b.rod(0x3a403a, [s * 128, 98, 18], [s * 140, 98, 18], 34, 30)
-  }
-  b.rod(0x161616, [-116, 76, -8], [-74, 48, -96], 5)
-  b.mesh(head, material)
+  b.mesh(horrorFace, material)
 
   // Eye glints aligned cleanly on the exposed staring pupils.
   const glints = parts()
   for (const s of sides) glints.oval(0xffffff, s * 35 - 2, 110 + (s > 0 ? 2 : 0), -106, 3.2, 3.2, 2)
-  glints.mesh(head, glow)
+  glints.mesh(horrorFace, glow)
 
   // Articulated lower jaw: stretched wide with jagged rotten lower teeth & drool.
-  const jaw = group(head, 0, 0.048, -0.024)
+  const jaw = group(horrorFace, 0, 0.048, -0.024)
   b = parts()
   b.oval(skin, 0, -28, -46, 134, 62, 112)
   b.oval(pale, 0, -44, -76, 78, 36, 46)
@@ -106,7 +116,28 @@ function buildPilot(root, material, glow) {
   b.rod(drool, [-12, -16, -86], [-14, -64, -81], 4.5, 2, 5)
   b.mesh(jaw, material)
 
-  return { seat, head, jaw }
+  // --- Normal human pilot face (used in `truth` flashback & `clear` ending) ---
+  const normalFace = group(head, 0, 0, 0)
+  normalFace.visible = false
+  b = parts()
+  b.rod(humanSkin, [0, -45, 10], [0, 40, 4], 54, 50, 10)
+  b.oval(humanSkin, 0, 88, -4, 168, 210, 192)
+  b.oval(humanHair, 0, 114, 20, 174, 138, 170)
+  b.oval(humanWarm, 0, 118, -82, 122, 26, 26)
+  for (const s of sides) {
+    b.oval(0xebe3d6, s * 34, 104, -92, 24, 13, 10)
+    b.oval(0x231812, s * 34, 104, -97, 11, 11, 5)
+    b.box(humanSkin, s * 34, 111, -92, 32, 7, 12, 3)
+    b.box(humanHair, s * 34, 121, -95, 36, 6.5, 10, 3, 0, 0, s * 0.14)
+  }
+  // Straight nose & concerned natural mouth.
+  b.oval(humanWarm, 0, 86, -98, 22, 36, 24)
+  b.oval(0x9a6452, 0, 50, -93, 42, 10, 12)
+  b.oval(0x3a1816, 0, 50, -96, 28, 5, 7)
+  b.oval(humanSkin, 0, 24, -70, 82, 42, 50)
+  b.mesh(normalFace, material)
+
+  return { seat, torso, head, jaw, horrorFace, normalFace }
 }
 
 export function createHeli() {
@@ -146,6 +177,13 @@ export function createHeli() {
   b.box(dark, 0, 960, -1240, 540, 640, 110, 30)
   b.box(dark, 0, 680, -1480, 540, 120, 520, 30)
   b.box(inner, -740, 960, 400, 340, 90, 2200, 20)
+  // Rear bulkhead bench and right-side jump seats for surviving squadmates.
+  b.box(inner, 0, 960, 1740, 1760, 90, 360, 20)
+  b.box(inner, 740, 960, -880, 340, 90, 560, 20)
+  b.box(inner, 740, 960, 1480, 340, 90, 480, 20)
+  for (const [bx, bz] of [[-740, -560], [-740, 400], [-740, 1360], [-560, 1740], [560, 1740], [740, -880], [740, 1480]]) {
+    b.rod(dark, [bx, 660, bz], [bx, 930, bz], 22, 22, 6)
+  }
   // Tail boom and fins.
   b.rod(body, [0, 2100, 2000], [0, 2350, 8200], 560, 260, 12)
   b.box(body, 0, 3100, 8100, 120, 1600, 900, 40, -0.35)
@@ -155,7 +193,7 @@ export function createHeli() {
   for (const s of sides) {
     b.rod(metal, [s * 900, 200, -1600], [s * 900, 200, 2200], 50, 50, 8)
     b.rod(metal, [s * 900, 200, -1600], [s * 900, 420, -2100], 50, 50, 8)
-    for (const z of [-900, 1300]) b.rod(metal, [s * 900, 200, z], [s * 750, 700, z], 45, 45, 8)
+    for (const z of [-900, 1300]) b.rod(metal, [s * 900, 200, z], [s * 750, 620, z], 45, 45, 8)
   }
   b.rod(metal, [0, 2950, 400], [0, 3350, 400], 120, 120, 12)
   // Searchlight under the nose.
@@ -204,8 +242,12 @@ export function createHeli() {
   let angle = 0, blink = 0
   return {
     root, pilot, cabinLight,
-    setPilot({ turn = 0, tilt = 0, grin = 0, light = 0, color = 0xffb470 } = {}) {
-      pilot.head.rotation.set(tilt * 0.15, turn, tilt)
+    setPilot({ turn = 0, tilt = 0, grin = 0, light = 0, color = 0xffb470, horror = true, slump = 0 } = {}) {
+      pilot.horrorFace.visible = horror
+      pilot.jaw.visible = horror
+      pilot.normalFace.visible = !horror
+      pilot.torso.rotation.set(-0.52 * slump, 0, 0.34 * slump)
+      pilot.head.rotation.set(tilt * 0.15 + 0.36 * slump, turn, tilt)
       pilot.jaw.rotation.x = -grin
       cabinLight.intensity = light
       cabinLight.color.setHex(color)

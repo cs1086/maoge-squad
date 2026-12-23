@@ -138,9 +138,20 @@ function createMatch(socket,send,room,profile,menu,touch){
     })
     on(canvas,'mousedown',e=>{
       if(paused||touch)return
+      if(zombie&&state?.zombie?.stage==='twist'){
+        if(e.button===0)fire(true)
+        return
+      }
       if(!locked){lock();if(!fallback)return}
       if(e.button===0){cycle();fire(true)}
       if(e.button===2)ads(true)
+    })
+    if(touch)on(canvas,'pointerdown',e=>{
+      if(!paused&&zombie&&state?.zombie?.stage==='twist'&&art.cinematic?.canShoot){
+        e.preventDefault()
+        fire(true)
+        setTimeout(()=>fire(false),120)
+      }
     })
     on(window,'mouseup',e=>{
       if(paused||touch)return
@@ -201,6 +212,13 @@ function createMatch(socket,send,room,profile,menu,touch){
         pitch=-.05
       }
     }
+    if(zombie&&state?.zombie?.stage!=='twist'&&next.zombie?.stage==='twist'){
+      shooting=aiming=false
+    }
+    if(zombie&&next.phase==='end'&&next.zombie?.ending==='truth'){
+      setTimeout(()=>{if(!disposed)menu.leave()},80)
+      return
+    }
     state=next
     me=player
     if(empty(slot))slot=player.slot
@@ -243,8 +261,9 @@ function createMatch(socket,send,room,profile,menu,touch){
     if(!state||document.hidden)return
     if(now-pinged>2400){send({type:'ping',time:now});pinged=now}
     if(now-sent>=1000/35)transmit(now)
-    const twist=zombie&&state.zombie?.stage==='twist'
-    const active=me.hp&&me.role!=='escaped'&&!twist&&(state.phase==='live'||state.phase==='waiting')&&!paused
+    const cine=zombie&&['twist','crash','truth','clear'].includes(state.zombie?.stage)
+    if(cine)$('mouseTip').hidden=true
+    const active=me.hp&&me.role!=='escaped'&&!cine&&(state.phase==='live'||state.phase==='waiting')&&!paused
     const input=sample()
     const prevX=local.x,prevZ=local.z
     if(active)movePlayer(local,input,ground(),dt)

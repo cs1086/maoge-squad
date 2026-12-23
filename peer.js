@@ -34,6 +34,7 @@ function validZombie(m) {
   if (!oneOf(z.stage,STAGES) || !oneOf(z.heli,['away','inbound','landed','leaving'])) return false
   if (!oneOf(z.rite,RITES) || !oneOf(z.seal,['none','chant','up','broken'])) return false
   if (typeof z.b2Open !== 'boolean' || !oneOf(z.b2Door,['none','shut','open']) || typeof z.kingExploded !== 'boolean') return false
+  if (!oneOf(z.ending,['none','truth','clear']) || !Number.isInteger(z.b2Kills) || z.b2Kills < 0) return false
   if (![z.elapsed,z.riteTime,z.twistTime].every(Number.isFinite)) return false
   if (![z.awakener,z.ringer].every(id => id === null || validId(id))) return false
   if (z.line !== null && !(z.line && Object.hasOwn(LINES,z.line.id) && Number.isFinite(z.line.t))) return false

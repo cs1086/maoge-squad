@@ -361,15 +361,17 @@ export function arena(room,profile) {
     night?.update(dt,state,player,{where,id:player.id,spectating:player.id!==room.id})
     const cine=!!night?.applyCinematicCamera?.(camera)
     if(night?.cinematic?.hideActors)for(const actor of actors.values())actor.root.visible=false
-    world.update(dt,clock,{camera,awake:night?.awake,undead:night&&player.role==='zombie',snap:cine})
+    world.update(dt,clock,{camera,awake:night?.awake,undead:night&&player.role==='zombie',snap:cine,calm:!!night?.cinematic?.calm})
     grenades.update(dt,state.grenades||[])
     effects.update(dt)
-    hand.update(dt,{weapon:player.weapon,aim,moving,sprint,crouch:player.crouch,reload:player.reload,swayX,swayY,shade:night?(player.role==='zombie'?.34:.45):1})
+    const showHand=!!night?.cinematic?.showHand
+    const handWeapon=showHand&&!isGun(player.weapon)?'rifle':player.weapon
+    hand.update(dt,{weapon:handWeapon,aim:showHand?0:aim,moving:showHand?0:moving,sprint:showHand?false:sprint,crouch:showHand?false:player.crouch,reload:showHand?0:player.reload,swayX,swayY,shade:showHand?.72:night?(player.role==='zombie'?.34:.45):1})
     // The finishing pass runs on the whole frame, view model included.
     post.begin()
     renderer.clear()
     renderer.render(scene,camera)
-    if(player.hp && !escaped && !cine && !(player.weapon==='sniper'&&aim>.8)){
+    if((showHand||player.hp&&!escaped&&!cine)&&!(player.weapon==='sniper'&&aim>.8&&!showHand)){
       renderer.clearDepth()
       renderer.render(hand.scene,hand.camera)
     }

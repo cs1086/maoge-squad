@@ -18,7 +18,7 @@ export const DEEP = -12
 // helicopter flies in. board: it waits on the pad. twist: helicopter takeoff,
 // pilot 180° head-turn reveal, smash-cut back to B2, THE END.
 export const TIMES = {
-  warmup: 6, bell: 30, arrival: 13, seal: 60, wake: 60, rising: 6.4, fight: 90, b2open: 90, b2: 180, escape: 16, board: 60, twist: 16.5, end: 6,
+  warmup: 6, bell: 30, arrival: 13, seal: 60, wake: 60, rising: 6.4, fight: 90, b2open: 90, b2: 180, escape: 16, board: 60, twist: 999, crash: 4.8, truth: 20.5, clear: 11.5, end: 6,
 }
 // The exorcists' rite inside the burial chamber, in seconds.
 // charge: longest run before they are placed at their posts. watch: they

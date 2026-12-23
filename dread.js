@@ -598,6 +598,30 @@ export const sounds = {
     tone(v, 'sine', 62, v.t, 1.4, 0.85, 24, 0.003)
     filtered(v, 'highpass', 2400, 0.7, v.t, 0.65, 0.42)
   },
+  // Cockpit master warning klaxon + falling turbine whine when the pilot is shot.
+  alarm(level = 0.85) {
+    const v = voice(level, 0, 0.25)
+    if (!v) return
+    for (let k = 0; k < 5; k++) {
+      const start = v.t + k * 0.42
+      tone(v, 'square', 880, start, 0.16, 0.22, 880, 0.004)
+      tone(v, 'sawtooth', 622, start + 0.17, 0.14, 0.18, 622, 0.004)
+    }
+    tone(v, 'sawtooth', 520, v.t, 2.1, 0.14, 150, 0.06)
+  },
+  // Violent helicopter impact: sub-bass explosion, tearing metal and snapped blades.
+  heliCrash(level = 1) {
+    const v = voice(level, 0, 0.7)
+    if (!v) return
+    tone(v, 'sine', 74, v.t, 2.2, 1.25, 18, 0.003)
+    tone(v, 'sawtooth', 58, v.t, 1.4, 0.5, 22, 0.004)
+    filtered(v, 'lowpass', 420, 0.8, v.t, 2.6, 1.2, 65, 0.005)
+    filtered(v, 'bandpass', 1450, 1.4, v.t, 0.9, 0.95, 280, 0.003)
+    for (let k = 0; k < 10; k++) {
+      const at = v.t + 0.04 + k * 0.09 + Math.random() * 0.06
+      filtered(v, 'bandpass', 1800 + Math.random() * 2400, 3.2, at, 0.08, 0.45 * (1 - k / 12), 500, 0.002)
+    }
+  },
 }
 
 // Persistent beds. Gains are set every frame from the scene state.

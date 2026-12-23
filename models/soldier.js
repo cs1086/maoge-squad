@@ -576,7 +576,7 @@ export function createSoldier(team) {
   const recoil = t => (t < 0.035 ? easeOut(t / 0.035) : Math.exp(-(t - 0.035) * 15))
   const recoilNow = () => Math.max(recoilFrom * Math.exp(-recoilT * 15), recoil(recoilT))
 
-  function update(dt, { moving = 0, pitch = 0, crouch = false, weapon = 'rifle', dead = false, grounded, possessed = false, grin = 1 } = {}) {
+  function update(dt, { moving = 0, pitch = 0, crouch = false, weapon = 'rifle', dead = false, grounded, possessed = false, grin = 1, armed = false, seated = false, relaxed = false, headYaw = 0 } = {}) {
     clock += dt
     frames++
     // Root-local velocity from how arena moves the root. Teleports are ignored.
@@ -594,7 +594,7 @@ export function createSoldier(team) {
       tracked = true
     }
     const measured = vel.length()
-    const v = possessed ? 0 : measured > 0.25 ? measured : moving * 9
+    const v = possessed || seated ? 0 : measured > 0.25 ? measured : moving * 9
     if (measured > 0.25) {
       const k = 1 - Math.exp(-dt * 8)
       heading.x += (vel.x / measured - heading.x) * k
@@ -608,7 +608,7 @@ export function createSoldier(team) {
       actionT += dt
       if (dead || actionT >= clipFor(action).at(-1)[0]) action = null
     }
-    held = isCursed ? null : (action || weapon)
+    held = relaxed ? null : isCursed ? (armed ? (action || weapon) : null) : (action || weapon)
     if (held !== shown) show(held)
     const gun = held ? HOLDS[held] : null
     const live = !dead
@@ -639,7 +639,7 @@ export function createSoldier(team) {
     const still = 1 - gait
 
     // Equipment clip, in the chest frame.
-    if (!gun && !isCursed) {
+    if (!gun && !relaxed && (!isCursed || armed)) {
       const keys = action ? clipFor(action) : null
       if (keys) track(actionT, keys, clipPose, clipFrom)
       else {
@@ -648,7 +648,7 @@ export function createSoldier(team) {
       }
       if (action && action !== 'knife') items[action].visible = actionT < RELEASE || actionT > 0.5
     }
-    const twist = gun || isCursed ? 0 : clipPose[9], bend = gun || isCursed ? 0 : clipPose[10]
+    const twist = gun || relaxed || (isCursed && !armed) ? 0 : clipPose[9], bend = gun || relaxed || (isCursed && !armed) ? 0 : clipPose[10]
 
     // Feet: stance on the ground, swing on an arc, along the travel direction.
     const stance = lerp(0.6, 0.3, run)
@@ -687,6 +687,12 @@ export function createSoldier(team) {
       y = lerp(y, s < 0 ? 0.36 : 0.3, air)
       z = lerp(z, s < 0 ? -0.08 : 0.14, air)
       p = lerp(p, -0.4, air)
+      if (seated && live) {
+        x = s * 0.15
+        y = ANKLE
+        z = -0.37
+        p = 0
+      }
       limbPose[o] = x
       limbPose[o + 1] = y
       limbPose[o + 2] = z
@@ -700,22 +706,23 @@ export function createSoldier(team) {
     let hy = HIPS - 0.02 * gait - 0.025 * run * gait - 0.02 * sprint + bob
     hy = lerp(hy, 0.6, duck)
     hy = lerp(hy, 0.5, kneel) - 0.12 * land
-    const hx = -0.026 * (1 - 0.6 * run) * gait * Math.cos(2 * PI * phase) + 0.012 * Math.sin(clock * 0.7 + seed) * still
-    const pelvisYaw = clamp(footZ * 0.3, -0.2, 0.2) + (gun && held !== 'pistol' ? -0.12 : 0) * still * (1 - duck)
-    const pelvisRoll = clamp((feet[0] - feet[1]) * 0.3, -0.07, 0.07)
-    const lean = -(0.05 + 0.15 * run + 0.12 * sprint) * gait - 0.3 * duck + 0.12 * kneel - 0.1 * land + 0.06 * air
+    if (seated && live) hy = 0.51
+    const hx = seated && live ? 0 : -0.026 * (1 - 0.6 * run) * gait * Math.cos(2 * PI * phase) + 0.012 * Math.sin(clock * 0.7 + seed) * still
+    const pelvisYaw = seated && live ? 0 : clamp(footZ * 0.3, -0.2, 0.2) + (gun && held !== 'pistol' ? -0.12 : 0) * still * (1 - duck)
+    const pelvisRoll = seated && live ? 0 : clamp((feet[0] - feet[1]) * 0.3, -0.07, 0.07)
+    const lean = seated && live ? 0.05 : -(0.05 + 0.15 * run + 0.12 * sprint) * gait - 0.3 * duck + 0.12 * kneel - 0.1 * land + 0.06 * air
     const look = clamp(pitch, -1.2, 1.2) * 0.28 * (1 - sprint)
     const strafe = clamp(vel.x / 6, -1, 1) * -0.07
     const tp = torsoPose
-    tp[0] = hx; tp[1] = hy; tp[2] = 0.035 * duck
+    tp[0] = hx; tp[1] = hy; tp[2] = seated && live ? 0.02 : 0.035 * duck
     tp[3] = lean * 0.4; tp[4] = pelvisYaw + 0.25 * twist; tp[5] = pelvisRoll
     tp[6] = lean * 0.3 + look * 0.4 + bend * 0.4; tp[7] = -0.5 * pelvisYaw + 0.3 * twist; tp[8] = -0.5 * pelvisRoll
     tp[9] = lean * 0.3 + look * 0.6 + bend * 0.6 + 0.012 * breath + 0.035 * kick; tp[10] = -0.5 * pelvisYaw + 0.45 * twist; tp[11] = -0.5 * pelvisRoll + strafe
     const gaze = clamp(pitch, -0.8, 0.85) * 0.9
     const rest = gaze - tp[3] - tp[6] - tp[9]
     const weld = gun && held !== 'pistol' ? 1 - sprint : 0
-    tp[12] = rest * 0.35; tp[13] = -twist * 0.3; tp[14] = 0
-    tp[15] = rest * 0.65 + 0.06 * weld + 0.02 * kick; tp[16] = -twist * 0.5; tp[17] = -0.09 * weld
+    tp[12] = rest * 0.35; tp[13] = -twist * 0.3 + headYaw * 0.35; tp[14] = 0
+    tp[15] = rest * 0.65 + 0.06 * weld + 0.02 * kick; tp[16] = -twist * 0.5 + headYaw * 0.65; tp[17] = -0.09 * weld
     if (isCursed && live) {
       // Unnatural tilted head, hypnotic trance sway, and manic grin tremor.
       const tiltDir = seed % 2 < 1 ? 1 : -1
@@ -723,21 +730,21 @@ export function createSoldier(team) {
       const laughShake = Math.sin(clock * 15 + seed) * 0.045
       if (possessed) {
         const g = clamp(grin, 0, 1)
-        tp[0] += Math.sin(clock * 0.85) * 0.022
-        tp[6] = -0.04 + Math.sin(clock * 1.1) * 0.02
-        tp[9] = -0.05 + 0.02 * breath
+        if (!seated) tp[0] += Math.sin(clock * 0.85) * 0.022
+        tp[6] = (seated ? 0.02 : -0.04) + Math.sin(clock * 1.1) * 0.02
+        tp[9] = (seated ? 0.01 : -0.05) + 0.02 * breath + 0.035 * kick
         tp[12] = 0.06
         tp[14] = 0.14 * g
-        tp[15] = 0.08 + laughShake * 0.4
-        tp[16] = Math.sin(clock * 0.9) * 0.04 + twitch * 0.6
-        tp[17] = 0.24 * g + twitch
+        tp[15] = 0.08 + laughShake * 0.4 + 0.02 * kick
+        tp[16] = headYaw + Math.sin(clock * 0.9) * 0.04 + twitch * 0.6
+        tp[17] = 0.22 * g + twitch
       } else {
         tp[6] -= 0.12
         tp[9] -= 0.14
         tp[12] += 0.14
         tp[14] = tiltDir * 0.14
         tp[15] += 0.1 + laughShake
-        tp[16] = Math.sin(clock * 2.1 + seed) * 0.14 + twitch
+        tp[16] = headYaw + Math.sin(clock * 2.1 + seed) * 0.14 + twitch
         tp[17] = tiltDir * (0.28 + 0.08 * Math.sin(clock * 1.6 + seed)) + twitch
       }
     }
@@ -798,7 +805,11 @@ export function createSoldier(team) {
     // Arms: wrists from the grips (or creepy cursed reach / trance hang), then clavicles and IK.
     for (const s of sides) {
       const o = s > 0 ? 0 : 3
-      if (isCursed) {
+      if (relaxed) {
+        // Seated calmly with hands resting comfortably on knees/thighs.
+        vWrist.set(s * 0.17, -0.22 + 0.01 * breath, -0.28).applyMatrix4(mChest)
+        qWant.copy(qChest).multiply(handFrame(qTmp, -s * 0.12, -0.55, -0.82, -s * 0.3, -0.9, 0.25, s))
+      } else if (isCursed && !gun) {
         if (possessed) {
           vWrist.set(s * 0.25, -0.34 + 0.015 * breath, -0.05 + 0.01 * Math.sin(clock * 1.3 + s)).applyMatrix4(mChest)
           qWant.copy(qChest).multiply(handFrame(qTmp, -s * 0.1, -0.96, -0.25, -s, 0, 0.2, s))
@@ -856,23 +867,23 @@ export function createSoldier(team) {
       const thigh = j['thigh' + s], shin = j['shin' + s], foot = j['foot' + s]
       vWrist.set(limbPose[o], limbPose[o + 1], limbPose[o + 2])
       vStart.copy(thigh.position).applyMatrix4(j.hips.matrix)
-      const forwardKnee = s < 0 ? kneel : 0
+      const forwardKnee = seated && live ? 0.85 : (s < 0 ? kneel : 0)
       vPole.set(s * 0.15, lerp(0.25 * forwardKnee, -1, knees), lerp(-1, -0.35, knees))
       limb(thigh, shin, j.hips.quaternion, vStart, vWrist, vPole, THIGH, SHIN, -1, qLimb)
-      qWant.setFromEuler(euler.set(limbPose[s < 0 ? 13 : 12], -s * 0.1 + (s > 0 ? -0.22 * still * (gun && held !== 'pistol' ? 1 : 0) : 0), 0))
+      qWant.setFromEuler(euler.set(limbPose[s < 0 ? 13 : 12], -s * 0.1 + (s > 0 ? -0.22 * still * (!seated && gun && held !== 'pistol' ? 1 : 0) : 0), 0))
       orient(foot, qLimb, qWant)
     }
 
     // The contact shadow follows the body down when it falls.
     const fallen = deathT >= 0 ? ease(clamp((deathT - 0.6) / 0.6, 0, 1)) : 0
-    shadow.visible = (grounded ?? root.position.y < 0.05) || deathT >= 0
+    shadow.visible = !seated && ((grounded ?? root.position.y < 0.05) || deathT >= 0)
     shadow.position.z = -0.38 * fallen
     shadow.scale.set(1 - 0.15 * fallen, 1 + 0.75 * fallen, 1)
   }
   update(0, {})
 
   function fire(type = held) {
-    if (isCursed) {
+    if (isCursed && !HOLDS[type]) {
       recoilT = 0
       return
     }

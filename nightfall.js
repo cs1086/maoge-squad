@@ -4,6 +4,7 @@ import { createSoldier } from './models.js'
 import { createHeli } from './models/heli.js'
 import { glowTexture } from './world/crypt-art.js'
 import { sounds, ambience, silence } from './dread.js'
+import { gunshot } from './audio.js'
 import { haunt } from './haunt.js'
 import { TIMES } from './crypt.js'
 import { createMaster } from './models/masters.js'
@@ -38,6 +39,7 @@ function rayBox(o, f, b, limit) {
 const ease = t => t * t * (3 - 2 * t)
 // The king sleeps through these stages.
 const CALM = new Set(['bell', 'arrival', 'explore'])
+const CINE = new Set(['twist', 'crash', 'truth', 'clear'])
 const MASTER = new Set(['monk', 'taoist', 'hunter'])
 const KING_RED = new T.Color(0xff2a14), POISON = new T.Color(0x7dff2e)
 
@@ -226,19 +228,69 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
   const gibM4 = new T.Matrix4(), gibQ4 = new T.Quaternion(), gibE4 = new T.Euler(), gibS = vec()
   let exploded = false, boomAge = 9, boomPos = vec(0, B + 1.5, -57.5)
   let b2EntryPos = 0, b2GateState = 'none', b2GateY = B2 + 3.95
-  // Possessed player model shown in Basement Floor 2 during the ending twist.
-  const possessedSelf = createSoldier('cursed')
-  possessedSelf.root.visible = false
-  scene.add(possessedSelf.root)
-  const twistCues = new Set()
-  const twistOnce = (key, fn) => {
-    if (twistCues.has(key)) return
-    twistCues.add(key)
+  // Lazy-pooled actors for the dual endings (`truth` flashback & `clear` squad flight).
+  const TRUTH_CREW = [
+    { sx: -1.45, sz: -84.6, wx: -1.25, wz: -86.25, dieAt: 4.85 },
+    { sx: -2.45, sz: -85.8, wx: -2.15, wz: -87.05, dieAt: 5.45 },
+    { sx: 1.55, sz: -84.4, wx: 1.28, wz: -86.1, dieAt: 6.1 },
+    { sx: 2.55, sz: -85.6, wx: 2.15, wz: -86.85, dieAt: 6.75 },
+    { sx: -3.3, sz: -86.8, wx: -2.85, wz: -87.2, dieAt: 7.4 },
+    { sx: 3.3, sz: -86.9, wx: 2.85, wz: -87.2, dieAt: 8.05 },
+  ]
+  const TRUTH_SHOTS = [4.65, 4.95, 5.3, 5.65, 6.0, 6.35, 6.7, 7.05, 7.4, 7.8, 8.15]
+  const CLEAR_SEATS = [
+    { x: -0.66, z: -0.45, yaw: -PI / 2 + 0.22 },
+    { x: -0.66, z: 0.42, yaw: -PI / 2 + 0.05 },
+    { x: -0.52, z: 1.54, yaw: 0.22 },
+    { x: 0.28, z: 1.54, yaw: -0.18 },
+    { x: 0.66, z: -0.86, yaw: PI / 2 + 0.35 },
+    { x: 0.66, z: 1.46, yaw: PI / 2 - 0.32 },
+  ]
+  let flashProtag = null
+  const flashCrew = []
+  function getFlashProtag() {
+    if (!flashProtag) {
+      flashProtag = createSoldier('cursed')
+      flashProtag.root.visible = false
+      scene.add(flashProtag.root)
+    }
+    return flashProtag
+  }
+  function ensureFlashCrew(count) {
+    while (flashCrew.length < count) {
+      const s = createSoldier('raider')
+      s.root.visible = false
+      scene.add(s.root)
+      flashCrew.push(s)
+    }
+  }
+  function attachTo(soldier, parent) {
+    if (soldier.root.parent !== parent) parent.add(soldier.root)
+  }
+  function hideFlashActors() {
+    if (flashProtag) {
+      flashProtag.root.visible = false
+      attachTo(flashProtag, scene)
+    }
+    for (const s of flashCrew) {
+      s.root.visible = false
+      attachTo(s, scene)
+    }
+    revealLight.intensity = 0
+  }
+  const cineCues = new Set()
+  const cineOnce = (key, fn) => {
+    if (cineCues.has(key)) return
+    cineCues.add(key)
     fn()
   }
-  const cinematic = { active: false, black: 0, caption: '', theEnd: false, endAlpha: 0, hideActors: false }
-  const camLocalPos = vec(), camLocalLook = vec(), camWorldPos = vec(), camWorldLook = vec()
-  let twistClock = 0, lastTwistSnap = -1
+  const cinematic = {
+    active: false, stage: '', black: 0, card: '', cardTone: '', cardAlpha: 0,
+    hideActors: false, canShoot: false, showHand: false, calm: false, bubble: null,
+  }
+  const camLocalPos = vec(), camLocalLook = vec(), camWorldPos = vec(), camWorldLook = vec(), tmpWorld = vec()
+  const crashStart = { pos: vec(pad.x, 24, pad.z), yaw: LAND_YAW }
+  let cineClock = 0, lastCineSnap = -1, nextTwistLaugh = 0, muzzlePulse = 0
 
   // Flashlights. Every lamp exists from the start so the shaders never change.
   const torch = new T.SpotLight(0xfff0d8, 0, 32, 0.5, 0.6, 1.15)
@@ -344,16 +396,51 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       root.position.set(pad.x, 0, pad.z)
       root.rotation.y = LAND_YAW
     } else if (z.stage === 'twist') {
-      // Smooth takeoff into the night sky while the camera sits inside the cabin.
-      const t = clamp(twistClock / 8.5, 0, 1)
-      const lift = ease(Math.min(1, t / 0.55))
+      // Smooth takeoff into the blood-moon sky, then hover steadily forever while the pilot stares.
+      const lift = ease(clamp(cineClock / 5.0, 0, 1))
+      const run = clamp((cineClock - 1.2) / 6.0, 0, 1)
       const yaw = leaveFrom.yaw
       const forward = vec(-Math.sin(yaw), 0, -Math.cos(yaw))
-      const run = Math.max(0, t - 0.18) / 0.82
-      root.position.copy(leaveFrom.position).addScaledVector(forward, run * run * 42)
-      root.position.y = leaveFrom.position.y + lift * 24 + run * 14
+      root.position.copy(leaveFrom.position).addScaledVector(forward, ease(run) * 28)
+      root.position.y = leaveFrom.position.y + lift * 24
       root.rotation.y = yaw
-      pitch = -0.1 * smoothstep(t, 0.18, 0.5)
+      pitch = -0.09 * smoothstep(cineClock, 0.6, 2.5) * (1 - 0.55 * ease(run))
+    } else if (z.stage === 'crash') {
+      // Out-of-control spiral dive after the player shoots the pilot dead.
+      const u = clamp(cineClock / 2.2, 0, 1)
+      const e = u * u
+      root.position.set(
+        crashStart.pos.x + Math.sin(cineClock * 2.4) * 5 * u,
+        Math.max(1.5, crashStart.pos.y - e * 22),
+        crashStart.pos.z + Math.cos(cineClock * 2.1) * 5 * u,
+      )
+      root.rotation.y = crashStart.yaw + u * u * 5.2
+      pitch = -0.14 - e * 0.82
+      roll = e * 1.25 + Math.sin(cineClock * 8) * 0.16
+    } else if (z.stage === 'truth') {
+      if (cineClock < 12.8) {
+        // Shot 3: helicopter waits idling on the moonlit helipad.
+        root.position.set(pad.x, 0, pad.z)
+        root.rotation.y = LAND_YAW
+      } else {
+        // Shot 4: hovering smoothly in the night sky, then rolling violently after the pilot is shot at 16.0s.
+        const t = cineClock - 12.8
+        const shotU = clamp((cineClock - 16.0) / 2.4, 0, 1)
+        root.position.set(pad.x - 10, 18 - shotU * shotU * 9, pad.z - 12)
+        root.rotation.y = LAND_YAW + shotU * shotU * 1.9
+        pitch = -0.06 - shotU * shotU * 0.52
+        roll = shotU * shotU * 0.85
+      }
+    } else if (z.stage === 'clear') {
+      // Calm triumphant climb into the starry moonlight with the whole squad safe on board.
+      const lift = ease(clamp(cineClock / 5.5, 0, 1))
+      const run = clamp((cineClock - 1.5) / 10, 0, 1)
+      const yaw = leaveFrom.yaw
+      const forward = vec(-Math.sin(yaw), 0, -Math.cos(yaw))
+      root.position.copy(leaveFrom.position).addScaledVector(forward, run * run * 48)
+      root.position.y = leaveFrom.position.y + lift * 22 + run * 12
+      root.rotation.y = yaw
+      pitch = -0.08 * smoothstep(cineClock, 0.8, 3.0)
     } else {
       const t = clamp(1 - time / TIMES.end, 0, 1)
       const lift = ease(Math.min(1, t / 0.35))
@@ -431,13 +518,17 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       world.b2EntryWall.position.set(0, B, -61.15)
     }
     if (world.b2Gate) world.b2Gate.position.set(0, B2 + 3.95, -78.0)
-    possessedSelf.root.visible = false
-    revealLight.intensity = 0
-    heli.setPilot({ turn: 0, tilt: 0, grin: 0, light: 0 })
-    twistCues.clear()
-    twistClock = 0
-    lastTwistSnap = -1
-    Object.assign(cinematic, { active: false, black: 0, caption: '', theEnd: false, endAlpha: 0, hideActors: false })
+    hideFlashActors()
+    heli.setPilot({ turn: 0, tilt: 0, grin: 0, light: 0, horror: true, slump: 0 })
+    cineCues.clear()
+    cineClock = 0
+    lastCineSnap = -1
+    nextTwistLaugh = 0
+    muzzlePulse = 0
+    Object.assign(cinematic, {
+      active: false, stage: '', black: 0, card: '', cardTone: '', cardAlpha: 0,
+      hideActors: false, canShoot: false, showHand: false, calm: false, bubble: null,
+    })
     lidFlight = null
     roared = false
     lampsOutAt = -1
@@ -729,10 +820,15 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     if (z.stage !== wasStage) {
       if (z.stage === 'rising' && !awakened) awaken(false)
       if (CALM.has(z.stage) && awakened) restoreTomb()
-      if (z.stage === 'twist') {
-        twistClock = z.twistTime ?? 0
-        lastTwistSnap = z.twistTime ?? 0
-        twistCues.clear()
+      if (CINE.has(z.stage)) {
+        if (z.stage === 'crash') {
+          crashStart.pos.copy(heli.root.visible ? heli.root.position : vec(pad.x, 24, pad.z))
+          crashStart.yaw = heli.root.visible ? heli.root.rotation.y : LAND_YAW
+        }
+        cineClock = z.twistTime ?? 0
+        lastCineSnap = z.twistTime ?? 0
+        nextTwistLaugh = Math.max(4.8, cineClock + 1.8)
+        cineCues.clear()
       }
       wasStage = z.stage
     }
@@ -797,13 +893,13 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     quake = Math.max(0, quake - dt * 0.7)
     director.update(dt, state, me)
 
-    // Pearl: on the altar, in a carrier's hands, or glowing behind you in the B2 twist.
+    // Pearl: on the altar, in a carrier's hands, or resting on the B2 altar during the flashback.
     const t = z.treasure
     const carrier = t.carrier && state.players.find(p => p.id === t.carrier)
-    const inTwistB2 = stage === 'twist' && twistClock >= 7.5
-    const mine = !inTwistB2 && carrier && carrier.id === me.id && me.role === 'human'
-    pearl.visible = inTwistB2 || !(carrier && carrier.role === 'escaped')
-    if (inTwistB2) {
+    const inTruthB2 = stage === 'truth' && cineClock < 9.2
+    const mine = !inTruthB2 && !CINE.has(stage) && carrier && carrier.id === me.id && me.role === 'human'
+    pearl.visible = inTruthB2 || (!CINE.has(stage) && !(carrier && carrier.role === 'escaped'))
+    if (inTruthB2) {
       const b2t = map.zombie.b2.treasure
       pearl.position.set(b2t.x, b2t.y + 0.16 + Math.sin(clock * 1.6) * 0.03, b2t.z)
     } else if (mine) {
@@ -814,8 +910,8 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       else pearl.position.set(t.x, t.y, t.z)
     } else pearl.position.set(t.x, t.y + (t.home ? 0.14 : 0) + Math.sin(clock * 1.6) * 0.03, t.z)
     const pulse = 0.82 + 0.18 * Math.sin(clock * 3.2)
-    const realBoost = t.real || inTwistB2 ? 1.45 : 1
-    orb.scale.setScalar(t.real || inTwistB2 ? 1.25 : 1)
+    const realBoost = t.real || inTruthB2 ? 1.45 : 1
+    orb.scale.setScalar(t.real || inTruthB2 ? 1.25 : 1)
     orb.material.color.setRGB(0.85 * pulse + 0.1, 1, 0.95)
     aura.scale.setScalar((mine ? 0.5 : 1.25 * realBoost) * pulse)
     pearlLight.intensity = (mine ? 3 : 6 * realBoost) * pulse
@@ -825,73 +921,246 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       sounds.whisper(0.35, (Math.random() - 0.5) * 0.6)
     }
 
-    // Ending twist timeline: helicopter cabin -> pilot 180° turn -> B2 possessed self -> THE END.
+    // Place helicopter first so child passengers in `truth` & `clear` use up-to-date transforms.
+    if (CINE.has(stage)) {
+      if (z.twistTime !== lastCineSnap) {
+        lastCineSnap = z.twistTime
+        const err = z.twistTime - cineClock
+        cineClock += Math.abs(err) > 0.45 ? err : err * 0.2
+      }
+      cineClock += dt
+    }
+    placeHeli(dt, z, stageTime, clock)
+    muzzlePulse = Math.max(0, muzzlePulse - dt * 9)
+
+    // Dual-ending cinematic choreography: `twist` (interactive standoff) -> `crash` (GAME OVER) -> `truth` (real flashback), or `clear` (MISSION CLEAR).
     if (stage === 'twist') {
-      if (z.twistTime !== lastTwistSnap) {
-        lastTwistSnap = z.twistTime
-        const err = z.twistTime - twistClock
-        twistClock += Math.abs(err) > 0.4 ? err : err * 0.2
-      }
-      twistClock += dt
-      const tc = twistClock
-      cinematic.active = true
-      cinematic.hideActors = tc >= 7.5
-      if (tc < 7.5) {
-        // Inside the helicopter cabin, lifting off into the blood-moon sky.
-        possessedSelf.root.visible = false
-        revealLight.intensity = 0
-        const turnU = ease(clamp((tc - 3.5) / 1.55, 0, 1))
-        const turn = turnU * PI + (tc > 5.05 ? Math.sin(tc * 29) * 0.045 : 0)
-        const grin = tc < 3.6 ? 0.04 : lerp(0.1, 0.34, ease(clamp((tc - 3.6) / 1.6, 0, 1))) + (tc > 4.9 ? Math.abs(Math.sin(tc * 15)) * 0.12 : 0)
-        const tilt = tc < 3.6 ? 0 : 0.16 * turnU + (tc > 5.0 ? Math.sin(tc * 17) * 0.045 : 0)
-        const flickerCabin = tc > 3.4 ? (Math.sin(tc * 37) * Math.sin(tc * 11) > -0.35 ? 1 : 0.25) : 1
-        const cabColor = tc < 3.5 ? 0xffb470 : tc < 5.0 ? 0xa6ff88 : (Math.sin(tc * 9) > 0 ? 0xa6ff88 : 0xff6252)
-        const cabIntensity = (tc < 3.5 ? 2.2 : lerp(2.5, 4.4, turnU)) * flickerCabin
-        heli.setPilot({ turn, tilt, grin, light: cabIntensity, color: cabColor })
-        if (tc >= 3.5) twistOnce('neckCrack', () => sounds.neckCrack(0.95))
-        if (tc >= 4.85) twistOnce('pilotSting', () => {
+      const tc = cineClock
+      hideFlashActors()
+      const turnU = ease(clamp((tc - 2.8) / 1.4, 0, 1))
+      const turn = turnU * PI + (tc > 4.2 ? Math.sin(tc * 27) * 0.045 : 0)
+      const grin = tc < 2.9 ? 0.04 : lerp(0.1, 0.32, ease(clamp((tc - 2.9) / 1.3, 0, 1))) + (tc > 4.2 ? Math.abs(Math.sin(tc * 14)) * 0.14 : 0)
+      const tilt = tc < 2.9 ? 0 : 0.15 * turnU + (tc > 4.2 ? Math.sin(tc * 17) * 0.045 : 0)
+      const flickerCabin = tc > 2.7 ? (Math.sin(tc * 35) * Math.sin(tc * 11) > -0.35 ? 1 : 0.28) : 1
+      const cabColor = tc < 2.8 ? 0xffb470 : tc < 4.2 ? 0xa6ff88 : (Math.sin(tc * 7) > 0 ? 0xa6ff88 : 0xff6252)
+      const cabIntensity = (tc < 2.8 ? 2.4 : lerp(2.6, 4.4, turnU)) * flickerCabin
+      heli.setPilot({ turn, tilt, grin, light: cabIntensity, color: cabColor, horror: true, slump: 0 })
+      if (tc >= 2.8) cineOnce('neckCrack', () => sounds.neckCrack(0.95))
+      if (tc >= 4.2) {
+        cineOnce('pilotSting', () => {
           sounds.twistSting(1)
-          sounds.creepyLaugh(0.85, 0, 0.8)
-          director.jolt(0.85, '#3b0907')
+          sounds.creepyLaugh(0.85, 0, 0.78)
+          director.jolt(0.75, '#3b0907')
+          nextTwistLaugh = tc + 2.3
         })
-        if (tc >= 6.1) twistOnce('pilotLaugh2', () => sounds.creepyLaugh(0.75, 0.1, 0.72))
-        cinematic.black = tc > 7.42 ? 1 : 0
-        cinematic.caption = ''
-        cinematic.theEnd = false
-        cinematic.endAlpha = 0
+        if (tc >= nextTwistLaugh) {
+          nextTwistLaugh = tc + 2.1 + Math.random() * 1.4
+          sounds.creepyLaugh(0.74, (Math.random() - 0.5) * 0.28, 0.72 + Math.random() * 0.18)
+        }
+      }
+      Object.assign(cinematic, {
+        active: true, stage: 'twist', black: 0, card: '', cardTone: '', cardAlpha: 0,
+        hideActors: false, canShoot: tc >= 4.2, showHand: tc >= 3.2, calm: false, bubble: null,
+      })
+    } else if (stage === 'crash') {
+      const tc = cineClock
+      hideFlashActors()
+      const slump = ease(clamp(tc / 0.55, 0, 1))
+      const strobe = Math.sin(tc * 24) > 0 ? 5.2 : 0.45
+      heli.setPilot({
+        turn: PI * (1 - slump * 0.38), tilt: 0.22 * slump, grin: 0.22,
+        light: tc < 2.2 ? strobe : 0, color: 0xff2818, horror: true, slump,
+      })
+      cineOnce('crashStart', () => {
+        director.jolt(1, '#8a0806')
+        sounds.alarm(0.9)
+      })
+      if (tc >= 2.2) cineOnce('crashHit', () => sounds.heliCrash(1))
+      const cardIn = clamp((tc - 2.45) / 0.45, 0, 1)
+      const cardOut = 1 - clamp((tc - 4.15) / 0.55, 0, 1)
+      Object.assign(cinematic, {
+        active: true, stage: 'crash', black: tc >= 2.2 ? 1 : 0,
+        card: tc >= 2.45 ? 'GAME OVER' : '', cardTone: 'over', cardAlpha: cardIn * cardOut,
+        hideActors: true, canShoot: false, showHand: false, calm: false, bubble: null,
+      })
+    } else if (stage === 'truth') {
+      const tc = cineClock
+      const protag = getFlashProtag()
+      const names = state.players.filter(p => p.kind === 'raider' && p.id !== me.id).map(p => p.name)
+      const speakerName = names[0] || '阿龍'
+      let bubble = null
+      if (tc < 9.2) {
+        // Shots 1 & 2: Basement Floor 2 under warm normal torchlight.
+        attachTo(protag, scene)
+        protag.root.visible = true
+        protag.root.position.set(0, B2 + 0.4, -88.3)
+        ensureFlashCrew(TRUTH_CREW.length)
+        if (tc < 4.4) {
+          // Shot 1: Protagonist suddenly gets possessed in place; normal teammates walk over worried.
+          if (tc >= 0.7) cineOnce('t1laugh1', () => sounds.creepyLaugh(0.55, 0, 0.94))
+          if (tc >= 2.6) cineOnce('t1laugh2', () => sounds.creepyLaugh(0.62, 0, 0.88))
+          protag.root.rotation.set(0, PI, 0)
+          protag.update(dt, { possessed: true, armed: true, weapon: 'rifle', pitch: -0.32, grin: 0.92, grounded: true })
+          const walkU = ease(clamp(tc / 3.6, 0, 1))
+          const stepAmt = tc < 3.5 ? 0.28 : 0
+          for (let i = 0; i < flashCrew.length; i++) {
+            const s = flashCrew[i]
+            if (i >= TRUTH_CREW.length) { s.root.visible = false; continue }
+            const slot = TRUTH_CREW[i]
+            attachTo(s, scene)
+            s.root.visible = true
+            const px = lerp(slot.sx, slot.wx, walkU), pz = lerp(slot.sz, slot.wz, walkU)
+            s.root.position.set(px, B2, pz)
+            s.root.rotation.set(0, Math.atan2(px, pz + 88.3), 0)
+            s.update(dt, { moving: stepAmt, pitch: -0.38, weapon: 'rifle', grounded: true })
+          }
+          if (tc >= 0.9 && tc < 4.0) {
+            const lead = flashCrew[0].root.position
+            bubble = { speaker: speakerName, role: 'ally', text: '你怎麼了？還好嗎？', x: lead.x, y: lead.y + 1.95, z: lead.z }
+          }
+          revealLight.position.set(0, B2 + 2.9, -85.4)
+          revealLight.color.setHex(0xffc88a)
+          revealLight.distance = 16
+          revealLight.intensity = 11.5
+        } else {
+          // Shot 2: Possessed protagonist suddenly opens fire and slaughters all normal teammates.
+          const targetIdx = clamp(Math.floor((tc - 4.4) / 0.75), 0, TRUTH_CREW.length - 1)
+          const tgt = TRUTH_CREW[targetIdx]
+          const aimYaw = Math.atan2(-tgt.wx, -(tgt.wz + 88.3)) + Math.sin(tc * 11) * 0.14
+          protag.root.rotation.set(0, aimYaw, 0)
+          for (let k = 0; k < TRUTH_SHOTS.length; k++) {
+            if (tc >= TRUTH_SHOTS[k]) cineOnce('t2shot' + k, () => {
+              protag.fire('rifle')
+              gunshot('rifle', 3.5, 0)
+              muzzlePulse = 1
+            })
+          }
+          if (tc >= 4.95) cineOnce('t2scream', () => sounds.scream(0.5, -0.25))
+          if (tc >= 5.2) cineOnce('t2laugh1', () => sounds.creepyLaugh(0.75, 0, 0.9))
+          if (tc >= 7.1) cineOnce('t2laugh2', () => sounds.creepyLaugh(0.8, 0.1, 0.84))
+          protag.update(dt, { possessed: true, armed: true, weapon: 'rifle', pitch: -0.08, grin: 1, grounded: true })
+          for (let i = 0; i < flashCrew.length; i++) {
+            const s = flashCrew[i]
+            if (i >= TRUTH_CREW.length) { s.root.visible = false; continue }
+            const slot = TRUTH_CREW[i]
+            attachTo(s, scene)
+            s.root.visible = true
+            s.root.position.set(slot.wx, B2, slot.wz)
+            s.root.rotation.set(0, Math.atan2(slot.wx, slot.wz + 88.3), 0)
+            s.update(dt, { moving: 0, pitch: -0.25, weapon: 'rifle', dead: tc >= slot.dieAt, grounded: true })
+          }
+          revealLight.position.set(0.2, B2 + 2.6, -86.6)
+          revealLight.color.setHex(muzzlePulse > 0.2 ? 0xffdb9c : 0xffbe7c)
+          revealLight.distance = 17
+          revealLight.intensity = 10.5 + muzzlePulse * 14
+        }
+        heli.setPilot({ turn: 0, tilt: 0, grin: 0, light: 0, horror: false, slump: 0 })
+      } else if (tc < 12.8) {
+        // Shot 3: Possessed protagonist sprints across the moonlit graveyard straight into the idling helicopter, laughing wildly.
+        for (const s of flashCrew) { s.root.visible = false; attachTo(s, scene) }
+        attachTo(protag, scene)
+        protag.root.visible = true
+        const u = clamp((tc - 9.2) / 3.4, 0, 1)
+        const px = lerp(15.6, 22.8, u), pz = lerp(38.2, 46.6, u)
+        protag.root.position.set(px, 0, pz)
+        protag.root.rotation.set(0, Math.atan2(-(22.8 - 15.6), -(46.6 - 38.2)), 0)
+        protag.update(dt, { moving: 1, armed: true, possessed: false, weapon: 'rifle', pitch: 0.05, grin: 1, grounded: true })
+        heli.setPilot({ turn: 0, tilt: 0, grin: 0, light: 7.5, color: 0xffc67d, horror: false, slump: 0 })
+        revealLight.position.set(lerp(px, pad.x, 0.42) - 1.5, 3.6, lerp(pz, pad.z, 0.42) + 1.8)
+        revealLight.color.setHex(0xe0eaff)
+        revealLight.distance = 22
+        revealLight.intensity = 14
+        if (tc >= 9.4) cineOnce('t3laugh1', () => sounds.creepyLaugh(0.8, 0, 0.92))
+        if (tc >= 11.1) cineOnce('t3laugh2', () => sounds.creepyLaugh(0.85, 0.12, 0.86))
       } else {
-        // Smash-cut back down to Basement Floor 2: you were possessed down here all along.
-        heli.setPilot({ turn: PI, tilt: 0.15, grin: 0.55, light: 0 })
-        twistOnce('smashCut', () => {
-          sounds.twistSting(0.95)
-          sounds.suona(0.2, 0)
+        // Shot 4: Inside the helicopter — normal pilot glances back worriedly, and protagonist immediately shoots him dead.
+        for (const s of flashCrew) { s.root.visible = false; attachTo(s, scene) }
+        attachTo(protag, heli.root)
+        protag.root.visible = true
+        protag.root.position.set(-0.56, 0.66, -0.05)
+        protag.root.rotation.set(0, -0.44, 0)
+        const raiseU = ease(clamp((tc - 15.1) / 0.7, 0, 1))
+        const shotPilot = tc >= 16.0
+        if (shotPilot) {
+          cineOnce('t4shoot', () => {
+            protag.fire('rifle')
+            gunshot('rifle', 1.2, 0)
+            sounds.alarm(0.75)
+            muzzlePulse = 1
+          })
+        }
+        protag.update(dt, {
+          possessed: true, armed: true, seated: true, weapon: 'rifle',
+          pitch: lerp(-0.32, 0.04, raiseU), grin: 1, headYaw: -0.15, grounded: true,
         })
-        if (tc >= 9.1) twistOnce('selfLaugh', () => sounds.creepyLaugh(0.72, 0, 0.92))
-        const rev = map.zombie.b2.reveal
-        possessedSelf.root.visible = true
-        possessedSelf.root.position.set(rev.x, rev.y, rev.z)
-        possessedSelf.root.rotation.set(0, PI, 0)
-        const grinAmt = clamp((tc - 8.0) / 2.2, 0.18, 1)
-        possessedSelf.update(dt, { possessed: true, grin: grinAmt, grounded: true })
-        revealLight.position.set(rev.x + 0.24, rev.y + 1.68, rev.z + 1.15)
-        revealLight.color.setHex(0xb2ffd6)
-        revealLight.intensity = 6.2 * (0.9 + 0.1 * Math.sin(tc * 11))
-        cinematic.black = tc < 7.8 ? 1 : clamp((tc - 12.6) / 0.85, 0, 1)
-        cinematic.caption = tc >= 8.3 && tc < 12.7 ? '原來……你從未離開過地下二層……' : ''
-        cinematic.theEnd = tc >= 13.0
-        cinematic.endAlpha = clamp((tc - 13.0) / 0.9, 0, 1)
+        const lookBack = ease(clamp((tc - 13.0) / 1.1, 0, 1))
+        const slump = shotPilot ? ease(clamp((tc - 16.0) / 0.55, 0, 1)) : 0
+        const cabColor = shotPilot ? (Math.sin(tc * 22) > 0 ? 0xff2c1a : 0xffaa60) : 0xffc47e
+        const cabLight = shotPilot ? (Math.sin(tc * 22) > 0 ? 4.8 : 1.4) : 4.2
+        heli.setPilot({
+          turn: -2.15 * lookBack * (1 - slump * 0.45),
+          tilt: 0.15 * slump, grin: 0, light: cabLight + muzzlePulse * 8, color: cabColor,
+          horror: false, slump,
+        })
+        heli.root.updateMatrixWorld(true)
+        tmpWorld.set(0.2, 1.85, -0.45).applyMatrix4(heli.root.matrixWorld)
+        revealLight.position.copy(tmpWorld)
+        revealLight.color.setHex(muzzlePulse > 0.2 ? 0xffdfa2 : 0xffcc8e)
+        revealLight.distance = 6
+        revealLight.intensity = 2.6 + muzzlePulse * 10
+        if (tc >= 13.5 && tc < 16.0) {
+          tmpWorld.set(0, 1.72, -1.42).applyMatrix4(heli.root.matrixWorld)
+          bubble = { speaker: '駕駛員', role: 'pilot', text: '你還好嗎？其他人呢？', x: tmpWorld.x, y: tmpWorld.y, z: tmpWorld.z }
+        }
       }
-    } else {
-      if (cinematic.active) {
-        possessedSelf.root.visible = false
-        revealLight.intensity = 0
-        heli.setPilot({ turn: 0, tilt: 0, grin: 0, light: 0 })
-        Object.assign(cinematic, { active: false, black: 0, caption: '', theEnd: false, endAlpha: 0, hideActors: false })
+      const fadeIn = 1 - clamp(tc / 0.45, 0, 1)
+      const fadeOut = ease(clamp((tc - 18.0) / 1.7, 0, 1))
+      Object.assign(cinematic, {
+        active: true, stage: 'truth', black: Math.max(fadeIn, fadeOut),
+        card: '', cardTone: '', cardAlpha: 0,
+        hideActors: true, canShoot: false, showHand: false, calm: true, bubble,
+      })
+    } else if (stage === 'clear') {
+      // Pacifist true ending: all normal teammates sit alive inside the helicopter -> MISSION CLEAR.
+      const tc = cineClock
+      if (flashProtag) { flashProtag.root.visible = false; attachTo(flashProtag, scene) }
+      ensureFlashCrew(CLEAR_SEATS.length)
+      heli.setPilot({ turn: -0.25 * Math.sin(tc * 0.4), tilt: 0, grin: 0, light: 4.6, color: 0xffcf8a, horror: false, slump: 0 })
+      heli.root.updateMatrixWorld(true)
+      for (let i = 0; i < flashCrew.length; i++) {
+        const s = flashCrew[i]
+        if (i >= CLEAR_SEATS.length) { s.root.visible = false; attachTo(s, scene); continue }
+        const seat = CLEAR_SEATS[i]
+        attachTo(s, heli.root)
+        s.root.visible = true
+        s.root.position.set(seat.x, 0.66, seat.z)
+        s.root.rotation.set(0, seat.yaw, 0)
+        s.update(dt, {
+          seated: true, relaxed: true, pitch: -0.04,
+          headYaw: Math.sin(clock * 0.75 + i * 1.4) * 0.24, grounded: true,
+        })
       }
+      tmpWorld.set(0, 1.98, 0.75).applyMatrix4(heli.root.matrixWorld)
+      revealLight.position.copy(tmpWorld)
+      revealLight.color.setHex(0xffd699)
+      revealLight.distance = 6.5
+      revealLight.intensity = 3.4
+      Object.assign(cinematic, {
+        active: true, stage: 'clear', black: 0,
+        card: tc >= 4.2 ? 'MISSION CLEAR' : '', cardTone: 'clear',
+        cardAlpha: ease(clamp((tc - 4.2) / 0.85, 0, 1)),
+        hideActors: true, canShoot: false, showHand: false, calm: true, bubble: null,
+      })
+    } else if (cinematic.active) {
+      hideFlashActors()
+      heli.setPilot({ turn: 0, tilt: 0, grin: 0, light: 0, horror: true, slump: 0 })
+      Object.assign(cinematic, {
+        active: false, stage: '', black: 0, card: '', cardTone: '', cardAlpha: 0,
+        hideActors: false, canShoot: false, showHand: false, calm: false, bubble: null,
+      })
     }
 
-    // Helicopter, then the rite, whose motorbike borrows the searchlight.
-    placeHeli(dt, z, stageTime, clock)
+    // Searchlight, then the rite, whose motorbike borrows the searchlight.
     const searching = aimSearch(clock)
     const rited = ritual.update(dt, state, me, view, cast)
     if (!searching && rited.headlight) aimHeadlight(rited.headlight)
@@ -983,14 +1252,23 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     }
     const under = clamp((-camera.position.y - 0.5) / 2, 0, 1)
     const awake = !CALM.has(stage)
-    const hunted = stage === 'twist' || stage === 'b2open' ? 0 : awake && alive ? Math.max(0.3, 1 - nearest / 20) : awake ? 0.25 : 0
+    const inCine = CINE.has(stage)
+    const hunted = inCine || stage === 'b2open' ? 0 : awake && alive ? Math.max(0.3, 1 - nearest / 20) : awake ? 0.25 : 0
     const heliDistance = heli.root.visible ? heli.root.position.distanceTo(camera.position) : Infinity
-    const twistRotor = stage === 'twist' ? (twistClock < 7.5 ? 0.55 : 0) : null
+    let cineRotor = null, cineOut = null, cineIn = null
+    if (stage === 'twist') { cineRotor = 0.55; cineOut = 1; cineIn = 0 }
+    else if (stage === 'crash') { cineRotor = cineClock < 2.2 ? 0.7 : 0; cineOut = cineClock < 2.2 ? 1 : 0; cineIn = 0 }
+    else if (stage === 'truth') {
+      const fade = 1 - clamp((cineClock - 18.0) / 1.8, 0, 1)
+      cineRotor = cineClock < 9.2 ? 0 : (cineClock < 12.8 ? 0.35 : 0.5) * fade
+      cineOut = cineClock < 9.2 ? 0 : 0.7 * fade
+      cineIn = cineClock < 9.2 ? 0.65 : 0
+    } else if (stage === 'clear') { cineRotor = 0.42; cineOut = 0.7; cineIn = 0 }
     ambience({
-      outside: stage === 'twist' && twistClock >= 7.5 ? 0 : 1 - under,
-      inside: stage === 'twist' && twistClock >= 7.5 ? 1 : under,
-      chase: state.phase === 'end' || stage === 'twist' ? 0 : hunted,
-      rotor: twistRotor !== null ? twistRotor : heli.root.visible ? clamp(1.6 / (1 + heliDistance * 0.045), 0, 1) * 0.55 * (under ? 0.4 : 1) : 0,
+      outside: cineOut !== null ? cineOut : 1 - under,
+      inside: cineIn !== null ? cineIn : under,
+      chase: state.phase === 'end' || inCine ? 0 : hunted,
+      rotor: cineRotor !== null ? cineRotor : heli.root.visible ? clamp(1.6 / (1 + heliDistance * 0.045), 0, 1) * 0.55 * (under ? 0.4 : 1) : 0,
       rotorPan: heli.root.visible ? pan(heli.root.position) : 0,
       heart: alive && !cinematic.active ? clamp(1 - nearest / 11, 0, 1) : 0,
       seal: rited.hum,
@@ -1012,39 +1290,90 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
     if (l > 0.08) sounds.growl(l * (p.kind === 'king' ? 1 : 0.7), pan(p), a.pitch)
   }
 
-  // Cinematic camera controller for the helicopter -> B2 self-reveal twist.
+  // Cinematic camera controller for `twist`, `crash`, `truth` (4 visual shots), and `clear`.
   function applyCinematicCamera(cam) {
     if (!cinematic.active) return false
-    const tc = twistClock
-    if (tc < 7.5) {
+    const tc = cineClock
+    if (stage === 'twist') {
       heli.root.updateMatrixWorld(true)
-      const zoomU = ease(clamp((tc - 3.6) / 2.2, 0, 1))
-      const extraU = ease(clamp((tc - 5.8) / 1.7, 0, 1))
-      const jitter = tc > 4.9 ? 0.016 : 0.004
+      const zoomU = ease(clamp((tc - 2.8) / 1.6, 0, 1))
+      const jitter = tc > 4.2 ? 0.012 : 0.004
       camLocalPos.set(
-        lerp(0.12, 0.0, zoomU) + Math.sin(tc * 37) * jitter,
-        lerp(1.62, 1.52, zoomU) + Math.cos(tc * 31) * jitter,
-        lerp(0.18, -0.78, zoomU) - 0.09 * extraU,
+        lerp(0.12, 0.02, zoomU) + Math.sin(tc * 37) * jitter,
+        lerp(1.62, 1.50, zoomU) + Math.cos(tc * 31) * jitter,
+        lerp(0.22, -0.58, zoomU),
       )
-      camLocalLook.set(0, lerp(1.52, 1.50, zoomU), -1.43)
+      camLocalLook.set(0, lerp(1.50, 1.45, zoomU), -1.43)
       camWorldPos.copy(camLocalPos).applyMatrix4(heli.root.matrixWorld)
       camWorldLook.copy(camLocalLook).applyMatrix4(heli.root.matrixWorld)
       cam.position.copy(camWorldPos)
       cam.lookAt(camWorldLook)
-      cam.fov = lerp(66, 42, zoomU) - 4 * extraU
+      cam.fov = lerp(64, 44, zoomU)
       cam.updateProjectionMatrix()
-    } else {
-      const rev = map.zombie.b2.reveal
-      const dollyU = ease(clamp((tc - 7.8) / 4.4, 0, 1))
-      const sway = Math.sin(tc * 1.3) * 0.02 * (1 - dollyU * 0.6)
-      // Slight right offset so the glowing real pearl altar stays visible over your shoulder.
-      cam.position.set(
-        rev.x + lerp(0.55, 0.26, dollyU) + sway,
-        rev.y + lerp(1.54, 1.58, dollyU),
-        rev.z + lerp(2.55, 0.86, dollyU),
-      )
-      cam.lookAt(rev.x + lerp(0.06, 0.04, dollyU), rev.y + lerp(1.48, 1.58, dollyU), rev.z)
-      cam.fov = lerp(56, 38, dollyU)
+    } else if (stage === 'crash') {
+      heli.root.updateMatrixWorld(true)
+      const u = clamp(tc / 2.2, 0, 1)
+      const j = 0.035 + 0.055 * u
+      camLocalPos.set(0.06 + Math.sin(tc * 53) * j, 1.72 + Math.cos(tc * 47) * j, -0.58)
+      camLocalLook.set(Math.sin(tc * 29) * 0.14, 1.36 - 0.14 * u, -2.2)
+      camWorldPos.copy(camLocalPos).applyMatrix4(heli.root.matrixWorld)
+      camWorldLook.copy(camLocalLook).applyMatrix4(heli.root.matrixWorld)
+      cam.position.copy(camWorldPos)
+      cam.lookAt(camWorldLook)
+      cam.fov = lerp(54, 74, u)
+      cam.updateProjectionMatrix()
+    } else if (stage === 'truth') {
+      if (tc < 4.4) {
+        // Shot 1: Medium 3/4 shot in B2 separating worried `阿龍` on the left from the possessed protagonist center-right.
+        const u = ease(clamp(tc / 4.2, 0, 1))
+        cam.position.set(lerp(1.85, 1.32, u), B2 + lerp(1.88, 1.82, u), lerp(-83.6, -85.1, u))
+        cam.lookAt(lerp(-0.48, -0.32, u), B2 + 1.62, -87.4)
+        cam.fov = lerp(54, 48, u)
+        cam.updateProjectionMatrix()
+      } else if (tc < 9.2) {
+        // Shot 2: Wide dramatic angle capturing the protagonist gunning down the entire squad.
+        const u = ease(clamp((tc - 4.4) / 4.6, 0, 1))
+        cam.position.set(lerp(3.8, 2.35, u), B2 + lerp(2.55, 2.25, u), lerp(-82.1, -83.4, u))
+        cam.lookAt(-0.15, B2 + 1.25, -86.6)
+        cam.fov = 56
+        cam.updateProjectionMatrix()
+      } else if (tc < 12.8) {
+        // Shot 3: Wide moonlit graveyard shot showing BOTH the sprinting grinning protagonist AND the lit waiting helicopter.
+        const u = clamp((tc - 9.2) / 3.4, 0, 1)
+        const px = lerp(15.6, 22.8, u), pz = lerp(38.2, 46.6, u)
+        cam.position.set(14.8, 2.35, 48.0)
+        cam.lookAt(lerp(px, pad.x - 0.5, 0.52), 1.6, lerp(pz, pad.z - 0.5, 0.52))
+        cam.fov = 58
+        cam.updateProjectionMatrix()
+      } else {
+        // Shot 4: Open-doorway 2-shot framing BOTH the possessed protagonist's grinning face (left) & worried normal pilot (right).
+        heli.root.updateMatrixWorld(true)
+        const u = ease(clamp((tc - 12.8) / 3.0, 0, 1))
+        const j = tc >= 16.0 ? 0.025 * clamp((tc - 16.0) / 1.5, 0.2, 1) : 0.003
+        camLocalPos.set(
+          lerp(1.22, 1.12, u) + Math.sin(tc * 41) * j,
+          1.58 + Math.cos(tc * 37) * j,
+          lerp(-0.26, -0.34, u),
+        )
+        camLocalLook.set(-0.26, 1.54, -0.78)
+        camWorldPos.copy(camLocalPos).applyMatrix4(heli.root.matrixWorld)
+        camWorldLook.copy(camLocalLook).applyMatrix4(heli.root.matrixWorld)
+        cam.position.copy(camWorldPos)
+        cam.lookAt(camWorldLook)
+        cam.fov = lerp(64, 58, u)
+        cam.updateProjectionMatrix()
+      }
+    } else if (stage === 'clear') {
+      // Calm panning cabin view showing all normal teammates seated relaxed & alive inside the helicopter.
+      heli.root.updateMatrixWorld(true)
+      const u = ease(clamp(tc / 6.0, 0, 1))
+      camLocalPos.set(lerp(0.88, 1.06, u), lerp(1.62, 1.64, u), lerp(-0.28, 0.24, u))
+      camLocalLook.set(lerp(-0.24, -0.20, u), 1.44, lerp(0.62, 0.44, u))
+      camWorldPos.copy(camLocalPos).applyMatrix4(heli.root.matrixWorld)
+      camWorldLook.copy(camLocalLook).applyMatrix4(heli.root.matrixWorld)
+      cam.position.copy(camWorldPos)
+      cam.lookAt(camWorldLook)
+      cam.fov = lerp(64, 60, u)
       cam.updateProjectionMatrix()
     }
     return true
@@ -1072,7 +1401,8 @@ export function nightfall({ scene, camera, world, map, renderer, hud, mobile }) 
       bikeBeam.dispose()
       director.dispose()
       puffs.dispose()
-      possessedSelf.dispose()
+      if (flashProtag) flashProtag.dispose()
+      for (const s of flashCrew) s.dispose()
       for (const beam of beams.values()) scene.remove(beam.cone, beam.lens)
       coneGeo.dispose()
       coneMat.dispose()

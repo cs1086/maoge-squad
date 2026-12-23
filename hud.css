@@ -252,16 +252,19 @@
 .speech.caption[data-speaker=taoist]{background:linear-gradient(90deg,transparent,#07161ae6 14%,#07161ae6 86%,transparent)}
 .speech.caption[data-line=mist]{background:linear-gradient(90deg,transparent,#0b1207e6 14%,#0b1207e6 86%,transparent)}
 
-/* Ending twist cinematic: letterbox bars, smash-cut curtain, subtitle & THE END. */
-#hud.cinematic > :not(#cinematic):not(#dread){opacity:0!important;visibility:hidden!important;pointer-events:none!important;transition:none!important}
+/* Ending cinematics: letterbox bars, flashback bubbles, curtain & title cards. */
+#hud.cinematic > :not(#cinematic):not(#dread):not(#overlay){opacity:0!important;visibility:hidden!important;pointer-events:none!important;transition:none!important}
+#hud.cinematic #overlay{z-index:5}
 #cinematic{position:absolute;inset:0;z-index:6;pointer-events:none}
 #cinematic[hidden]{display:none}
 #cinematic .bars{position:absolute;inset:0;background:linear-gradient(180deg,#000 0%,#000 10.5vh,transparent 10.5vh,transparent 89.5vh,#000 89.5vh,#000 100%)}
 #cinematic .curtain{position:absolute;inset:0;background:#000;opacity:0}
-#cinematic .cap{position:absolute;left:50%;bottom:13.5vh;margin:0;transform:translateX(-50%);white-space:nowrap;font:600 clamp(17px,2.2vw,28px) var(--cjk);letter-spacing:.34em;text-indent:.34em;color:#e8e0cc;text-shadow:0 0 18px #000,0 2px 10px #000,0 0 6px #4a0a08}
-#cinematic .theend{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;opacity:0;text-align:center}
-#cinematic .theend strong{font:800 clamp(50px,10vw,112px)/1 Command,serif;letter-spacing:.32em;text-indent:.32em;color:#ede4d2;text-shadow:0 0 38px #8a100c99,0 0 12px #000;-webkit-mask:url(assets/grit.svg) 0 0/320px 160px;mask:url(assets/grit.svg) 0 0/320px 160px}
-#cinematic .theend small{font:600 clamp(14px,1.8vw,22px) var(--cjk);letter-spacing:.42em;text-indent:.42em;color:#a89a84;text-shadow:0 0 14px #000}
+#cinematic .speech.cine{z-index:4;--sp:#f0d28b;--sp-line:#f0d28b9c;--sp-bg:#14100b;background:linear-gradient(180deg,#211a12f2,var(--sp-bg))}
+#cinematic .speech.cine[data-speaker=pilot]{--sp:#7ed4ff;--sp-line:#7ed4ff99;--sp-bg:#0a131a;background:linear-gradient(180deg,#11212ef2,var(--sp-bg))}
+#cinematic .theend{position:absolute;inset:0;z-index:7;display:flex;align-items:center;justify-content:center;opacity:0;text-align:center}
+#cinematic .theend strong{font:800 clamp(44px,8.6vw,104px)/1 Command,serif;letter-spacing:.26em;text-indent:.26em;color:#ede4d2;text-shadow:0 0 38px #8a100c99,0 0 12px #000;-webkit-mask:url(assets/grit.svg) 0 0/320px 160px;mask:url(assets/grit.svg) 0 0/320px 160px}
+#cinematic .theend[data-tone=over] strong{color:#e43022;text-shadow:0 0 42px #8f0806cc,0 0 14px #000}
+#cinematic .theend[data-tone=clear] strong{color:#ffdf8c;text-shadow:0 0 38px #ffb938aa,0 4px 16px #000;-webkit-mask:none;mask:none}
 
 /* Phones and tablets. */
 @media(pointer:coarse),(max-width:830px),(max-height:525px){
